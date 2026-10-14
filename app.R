@@ -752,7 +752,7 @@ build_calcifier_table <- function(subregion) {
     "Planar growth\n(Low)",
     "Planar growth\n(High)",
     "Avg. Colony Diam.\n(cm)",
-    "Mortality per DHW\n(%)",
+    "Mortality interval per DHW\n(%)",
     "Outplant Mortality\n(%)",
     "Outplant Mortality\nSE (%)"
   )
@@ -1037,7 +1037,7 @@ simulate_growth <- function(group, subregion, species, colony_count, colony_diam
     if ((bleaching_frequency == 1 && i %% 4 == 0)    # Every 4th year
      || (bleaching_frequency == 2 && i %% 2 == 0)    # Even years
      || (bleaching_frequency == 5 && i %% 1 == 0)) { # Every year
-        # If so, kill colonies before growth if bleaching occurs
+        # Kill colonies before growth if bleaching occurs
         # Apply species-specific dieoff proportion to the colony count:
         bleaching <- TRUE
         # Apply lower bound (more intense impact) to get high bleaching dieoff interval
@@ -3656,8 +3656,8 @@ body <- dashboardBody(
             tags$br(),
             tags$h4(tags$strong("Authors")),
             tags$table(
-              tags$tr(tags$td(HTML(paste0("Connor M. Jenkins", strrep("&nbsp;", 2)))), tags$td("St. Petersburg Coastal and Marine Science Center")),
-              tags$tr(tags$td("Lauren Toth"), tags$td("St. Petersburg Coastal and Marine Science Center")),
+              tags$tr(tags$td(HTML(paste0("Connor M. Jenkins", strrep("&nbsp;", 2)))), tags$td("USGS St. Petersburg Coastal and Marine Science Center")),
+              tags$tr(tags$td("Lauren Toth"), tags$td("USGS St. Petersburg Coastal and Marine Science Center")),
               tags$tr(tags$td("John Morris"), tags$td("NOAA Atlantic Oceanographic and Meteorological Laboratory")),
               tags$tr(tags$td("Ian Enochs"), tags$td("NOAA Atlantic Oceanographic and Meteorological Laboratory"))
             ),
@@ -3675,10 +3675,10 @@ body <- dashboardBody(
               tags$table(
                   #tags$tr(tags$th("Participant"), tags$th("Affiliation")),
                   tags$tr(tags$td("Simeon Yurek"), tags$td("USGS Wetland and Aquatic Research Center")),
-                  tags$tr(tags$td("Lauren Toth"), tags$td("St. Petersburg Coastal and Marine Science Center")),
-                  tags$tr(tags$td("Selena Johnson"), tags$td("St. Petersburg Coastal and Marine Science Center")),
-                  # Pad the longest name with nonbreaking spaces so the table remains comfortable.
-                  tags$tr(tags$td(HTML(paste0("Connor M. Jenkins", strrep("&nbsp;", 10)))), tags$td("St. Petersburg Coastal and Marine Science Center")),
+                  tags$tr(tags$td("Lauren Toth"), tags$td("USGS St. Petersburg Coastal and Marine Science Center")),
+                  tags$tr(tags$td("Selena Johnson"), tags$td("USGS St. Petersburg Coastal and Marine Science Center")),
+                  # Pad the longest name in each table with nonbreaking spaces so the table remains comfortable.
+                  tags$tr(tags$td(HTML(paste0("Connor M. Jenkins", strrep("&nbsp;", 10)))), tags$td("USGS St. Petersburg Coastal and Marine Science Center")),
                   tags$tr(tags$td("Alice Webb*"), tags$td("University of Exeter")),
                   tags$tr(tags$td("Chris Perry*"), tags$td("University of Exeter")),
                   tags$tr(tags$td("John Morris"), tags$td("NOAA Atlantic Oceanographic and Meteorological Laboratory")),
@@ -3883,14 +3883,6 @@ server <- function(input, output, session) {
     baseline_species_list()
     # Baseline covers + restoration-mix targets (dynamic ids)
     for (s in baseline_species_list()) {
-      # s <- gsub("[^A-Za-z0-9]", "_", s)
-      # # If last element is an underscore, replace it with "." to restore "spp_" to "spp."
-      # if (substr(s, -1, -1) == "_") {
-      #   n <- nchar(s)
-      #   s <- str_sub(s, end = n - 1)
-      #   s <- paste0(s, ".")
-      # }
-      # log_msg(" Input:", paste0("base_", gsub("[^A-Za-z0-9]", "_", s)))
       input[[paste0("base_", gsub("[^A-Za-z0-9]", "_", s))]]
     }
     for (s in mix_species()) {

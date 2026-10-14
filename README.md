@@ -6,7 +6,7 @@ This repository contains a Shiny app and carbonate-budget data for sites in the 
 
 The Reef Persistence Tool was adapted by Connor M. Jenkins at the U.S. Geological Survey St. Petersburg Coastal and Marine Science Center from Alice Webb's original Reef Persistence Tool. Adaptation conceptualized and guided by Dr. Lauren T. Toth (USGS) and Dr. John Morris (NOAA).
 
-Full access is currently limited to users who have been provided an access token. The URL above is for demonstration purposes only.
+Full website access is currently limited to users who have been provided an access token. The URL above is for demonstration purposes only, and may not always be running. See `Local Setup` below for instructions to run the app locally without an access token.
 
 ## Usage
 
@@ -18,13 +18,11 @@ If the display is poorly scaled, adjust the zoom level in the browser (if using 
 
 Use this tab to view National Coral Reef Monitoring Program (NCRMP) reef survey data from 2014-2024. Select a reef site and view its metadata by clicking on a point.
 
-By default, sites are symbolized according to their reef accretion potential (RAP). The legend is displayed in the bottom left corner.
+By default, sites are symbolized according to their reef accretion potential (RAP). The legend is displayed in the bottom left corner of the page.
 
-If baseline cover data has been uploaded in the `Outplanting Scenarios` tab, the site(s) will be added to the map. The uploaded site points are 50% larger than the NCRMP site points. The site selected in the `Outplanting Scenarios` tab is 25% larger than the rest of the uploaded site points.
+Aspects of the map display can be manipulated with the collapsible `Map Controls` section on the right side of the page:  
 
-Aspects of the map display can be manipulated with the collapsible `Map Controls` section in the upper right:  
-
-- Use the `Target Percent-Cover Increase` slider to simulate a hard-coral percent-cover increase of the given amount at the NCRMP sites. Halo symbology will be added around the site points denoting their `Restored Reef Status` (i.e., the hypothetical post-restoration reef state). If applicable, the selected uploaded site will be symbolized with a `Restoration Potential` halo according to the current restoration scenario.
+- Use the `Target Percent-Cover Increase` slider to simulate a hard-coral percent-cover increase of the given amount at the NCRMP sites. Halo symbology will be added around the site points denoting their `Restored Reef Status` (i.e., the hypothetical post-restoration reef state)
 
 - Use the `Filter by` group to filter the data points by habitat, survey year, bioerosion, and coral cover.
 
@@ -38,11 +36,13 @@ Aspects of the map display can be manipulated with the collapsible `Map Controls
 
 - Use the `Point size` +/- control to adjust the size of the points.
 
+If baseline cover data has been uploaded in the `Outplanting Scenarios` tab (see next section), the site(s) will be added to the map. The uploaded site points are 50% larger than the NCRMP site points. The site selected in the `Outplanting Scenarios` tab is 25% larger than the rest of the uploaded site points. If applicable, the selected uploaded site will be symbolized with a `Restored Reef Status` halo according to the current outplanting scenario.
+
 ### Management Interventions
 
 This tab group contains tabs designed to aid restoration managers in constructing, comparing, and monitoring restoration strategies.
 
-Expand and collapse this group using the chevron icon.
+Expand and collapse this group by clicking on it.
 
 #### Outplanting Scenarios
 
@@ -54,17 +54,17 @@ Use this tab to simulate a restoration effort at a reef site. Follow these steps
 
     - For an example of a complete data file, see `Baseline_Cover_EXAMPLE.xlsx`, included in the `www` folder of the repository. Automatically upload this example data by clicking the `↑ Example` button.
 
-    - **IMPORTANT: Do not edit the `*_TEMPLATE.xlsx` files in the `www` folder.** These are the master copies. Always use the `↓ Template` button to retrieve a fresh template.
+    - **IMPORTANT (local run only): Do not edit the `*_TEMPLATE.xlsx` files in the `www` folder.** These are the master copies. Always use the `↓ Template` button to retrieve a fresh template.
 
     - Fill out the template, save it under a new name, and load it using the `Load .xlsx` input. Input parameters will be populated automatically based on the contents of the uploaded file.
 
-    -A cache file is overwritten with a copy of the scenario parameters every time the simulation is run. The cached data can be re-uploaded by clicking the `↑ Cache` button, e.g. to return to the last set of inputs if the current set has not been simulated. Use the `Clear cache` button to delete the cache.
+    - A cache file is overwritten with a copy of the scenario parameters every time the simulation is run. The cached data can be re-uploaded by clicking the `↑ Cache` button, e.g. to return to the last set of inputs if the current set has not been simulated. Use the `Clear cache` button to delete the cache.
 
-    **(b) Create from scratch:** Use the inputs to name the site and designate its location, area, subregion, habitat, and baseline cover. Use the `Save baseline` button to save the scratch inputs in an `.xlsx` file which can be uploaded to the app in a subsequent session. Once the saved from-scratch `.xlsx` is uploaded, its data will be cached.
+    **(b) Create from scratch:** Use the inputs to name the site and designate its location, area, subregion, habitat, and baseline cover. Use the `Save baseline` button to save the scratch inputs in an `.xlsx` file which can be uploaded to the app in a subsequent session.
 
 2. Use the inputs in the `Restoration Mix` section of the `Restoration Scenario` box to designate the desired outcome, or the resources available for the restoration effort. There are two modes which drive the restoration simulation:  
 
-    - **(a) Target cover:** When a target percent-cover is provided for a species, the number of outplants required to meet the target in the given scenario is calculated and displayed in the appropriate Outplants cell.  
+    - **(a) Target cover:** When a target percent-cover is provided for a species, the number of outplants required to meet the target in the given scenario is calculated and displayed in the species' Outplants cell.  
 
     - **(b) Outplant count:** When an initial outplant count is provided, the simulation will estimate the projected cover that may be achieved using that number of outplants. The count-driven simulation has two submodes:  
 
@@ -78,31 +78,31 @@ Use this tab to simulate a restoration effort at a reef site. Follow these steps
 
 3. Manipulate additional restoration variables by using the other input cells in the `Restoration Mix` grid:  
 
-    - **Avg. outplant diameter:** The average starting diameter of the outplants, in centimeters.
+    - **`Avg. outplant diameter` :** The average starting diameter of the outplants, in centimeters.
 
-    - **Avg. outplant cost:** The average cost of each outplant, in dollars.
+    - **`Avg. outplant cost` :** The average cost of each outplant, in dollars.
 
-    - **Outplants per cluster (optional):** The number of outplants in a cluster, if restoring using a clustered-outplant method. If blank or <= 1, each outplant is considered its own colony. Otherwise, the cluster is the colony, with a diameter calculated as follows:
+    - **`Outplants per cluster (optional)` :** The number of outplants in a cluster, if restoring using a clustered-outplant strategy. If blank or <= 1, each outplant is considered its own colony. Otherwise, the cluster is the colony, with a diameter calculated as follows:
 
     ```r
-    plants_in_cluster_diam <- ceiling(sqrt(opc))
-    cluster_diam <- (plants_in_cluster_diam * colony_diam) +
+    plants_in_cluster_diam <- ceiling(sqrt(outplants_per_cluster))
+    cluster_diam <- (plants_in_cluster_diam * outplant_diam) +
                     (0.5 * (plants_in_cluster_diam - 1))  
     ```
 
-    where `opc` is "outplants per cluster". A half-centimeter gap is included between each fragment in the cluster.
+    A half-centimeter gap is included between each fragment in the cluster.
 
 4. Define the target-achievement year, and the duration of the simulation:
 
-   - **Restoration horizon:** The number of years post-restoration by when the target percent-cover should be achieved.
+   - **`Restoration horizon` :** The number of years post-restoration by when the target percent-cover should be achieved. Cannot exceed the `Simulation duration`.
 
-   - **Simulation duration:** The number of years post-restoration that the simulation should last. Can exceed the `Restoration horizon` so the long-term effect of the restoration plan may be observed.
+   - **`Simulation duration` :** The number of years post-restoration that the simulation should last.
 
 5. Account for coral bleaching mortality and growth stress by manipulating variables in the `Bleaching Scenario` box:
 
-   - **Degree-Heating Weeks:** The cumulative heat stress expected each year, in degree-heating weeks.
+   - **`Degree-Heating Weeks` :** The cumulative heat stress expected during each bleaching event, in degree-heating weeks.
 
-   - **Events / 5 years:** The number of bleaching events expected per five years.
+   - **`Events / 5 years` :** The number of bleaching events expected per five years.
 
 6. Run the simulation by clicking the `Simulate` button. Optionally, enable `Reactive simulation` to automatically run the simulation whenever any input value is changed.
 
@@ -114,25 +114,25 @@ Use this tab to simulate a restoration effort at a reef site. Follow these steps
 
     Save the timeline as a .png file by selecting the camera icon on the far left of the control banner which appears when hovering over the graph area.
 
-8. Optionally, save the result of the constructed scenario. Enter the name of the project and scenario in the `Project name` and `Scenario name` inputs. Click `Save result`. The scenario will be saved as `{project}__{scenario}.json` in the `Output folder`.  
+8. Optionally, save the result of the constructed scenario. Enter the name of the project and scenario in the `Project name` and `Scenario name` inputs. Click `Save result` to download the scenario.  
 
-    A suggested scenario name is automatically constructed using the input values, using the following convention:  
+    A suggested project- and scenario-name combination is automatically constructed using the input values, according to the following convention:  
 
     ```r
-    "{dominant species agricode}_{bleaching frequency}B_{degree-heating weeks}DHW_{restoration horizon}_{simulation duration}"
+    "{site name}__{dominant species agricode}_{bleaching frequency}B_{degree-heating weeks}DHW_{restoration horizon}_{simulation duration}"
     ```  
 
     e.g.:
 
     ```r
-    "Acer_2B_16DHW_10_20"
+    "PatchReef1__Acer_2B_16DHW_10_20"
     ```
 
-    for a scenario whose dominant species is *Acropora cervicornis*, with 2 bleaching events every 5 years at 16 dgree-heating weeks, and a restoration horizon of 10 years, simulated for 20 years.
+    for a scenario whose dominant species is *Acropora cervicornis*, with 2 bleaching events every 5 years at 16 dgree-heating weeks, and a restoration horizon of 10 years, simulated for 20 years, at the "PatchReef1" site.
 
-    **IMPORTANT: Existing scenarios' filenames may be edited, but the double-underscore between the project and scenario labels must be retained.** The app uses this convention to automatically recognize and differentiate projects and scenarios.
+    Existing scenarios' filenames may be edited freely.
 
-    Toggle between saved scenarios' projection timelines by uploading the .json file(s) in the Projected Reef Accretion Potential timeline box and selecting one of the uploaded scenarios from the adjacent dropdown. Multiple scenarios can be uploaded simultaneously. The scenarios can also be uploaded in the `Scenario Comparison` tab to explore and compare their outcome metrics.
+    Toggle between saved scenarios' projection timelines by uploading the .json file(s) in the `Projected Reef Accretion Potential` timeline box and selecting one of the uploaded scenarios from the adjacent dropdown. Multiple scenarios can be uploaded simultaneously. The scenarios can also be uploaded in the `Scenario Comparison` tab to explore and compare their outcome metrics.
 
 #### Scenario Comparison
 
@@ -144,17 +144,17 @@ If the original color palette for the scenarios is difficult to discern, use the
 
 A summary table is displayed to the right of the Scenario Selection box. Use the `Download report` button to download this table as a `.csv` file.
 
-Filter the scenarios according to their values by using the filter boxes beneath each column's name. For a numeric field, click in the filter box to display a double-ended slider which can be used to restric the field's range. Multuple filters will be honored. When a scenario is filtered out of the table, it is also disabled in the "Scenarios" checklist. Re-enable the scenario in the checklist to add it back to the table and comparison charts.
+Use the summary table to filter the scenarios according to their values by using the filter boxes beneath each column's name. For a numeric field, click in the filter box to display a double-ended slider which can be used to restric the field's range. Multuple filters will be honored. When a scenario is filtered out of the table, it is also disabled in the "Scenarios" checklist. Re-enable the scenario in the checklist to add it back to the table and comparison charts.
 
-This tab contains several visualizations in separate, collapsible boxes. Use the `-` button on the right side of the box header to collapse a box, and the `+` button to expand it. Each visualization can be saved as a .png file by selecting the camera icon on the far left of the control banner which appears when hovering over the graph area.
+This tab contains several visualizations in separate, collapsible boxes. Use the `-` button on the right side of the box header to collapse a box, and the `+` button to expand it. Each visualization can be saved as a `.png` file by selecting the camera icon on the far left of the control banner which appears when hovering over the graph area.
 
-Per-scenario project cost, return on investment, and restored reef accretion potential are displayed as bar charts in the `Total Metrics` box.
+- `Total Metrics` : Per-scenario project cost, return on investment, and restored reef accretion potential.
 
-A per-species colony-count timeline for a selected scenario is displayed in the `Population Timeline` box. Baseline and outplanted populations are tracked separately. Select a scenario row in the `Comparison Table` to be represented in this timeline.
+- `Population Timeline` : A per-species colony-count timeline for a selected scenario. Baseline and outplanted populations are tracked separately. **Select a scenario row in the `Comparison Table` to be represented in this timeline.**
 
-Per-scenario Simpson diversity index over time is displayed in the `Diversity Timline` box.
+- `Diversity Timline` : Per-scenario Simpson diversity index over time.
 
-Per-scenario calcifying species distribution is displayed in the `Species Distribution` box as a series of pie charts at representative years.
+- `Species Distribution` : Per-scenario calcifying species distribution as a series of pie charts at representative years.
 
 #### Restoration Monitoring
 
@@ -162,13 +162,13 @@ Use this tab to monitor an ongoing restoration effort using observed coral-cover
 
 Without observed data, a basic simulation of a restoration effort at an NCRMP site can be "monitored". Growth is modeled as a linear regression between the original percent-cover and the target percent-cover calculated from the target percent-cover increase selected on the `Reef Site Map`. Click a site on the map to select it for this simulated monitoring, or use the `Select site` dropdown in the `Inputs` section of the `Restoration Monitoring` tab.
 
-Use the `Coral cover .xlsx` and `Bioerosion .xlsx` to submit observed data for monitoring, if available. Use the `↑ Example` and `↓ Template` buttons to upload example data or download a template, respectively. See the `README` sheets of these workbook files for more information on data entry. See `Restoration_Monitoring_EXAMPLE.xlsx` and `Bioerosion_EXAMPLE.xlsx` in the repository's `www` folder for examples of a complete set of monitoring observation data.
+Use the `Coral cover .xlsx` and `Bioerosion .xlsx` inputs to submit observed data for monitoring, if available. Use the `↑ Example` and `↓ Template` buttons to upload example data or download a template, respectively. See the `README` sheets of these workbook files for more information on data entry. See the `*_EXAMPLE.xlsx` files included in the `www` folder of this repository for an example of a complete restoration-monitoring dataset.
 
 If the observed reports include data for more than one site, use the `Select site` dropdown to select the site to monitor.
 
 A comparison between the Baseline and Restored coral cover, carbonate budget, and reef accretion potential is displayed in the `Baseline vs. Restored Impact` section.
 
-The observed data are used to calculate the site's reef accretion potential over time, which is graphed on the timeline in the `Reef Accretion Potential` section.
+The observed data are used to calculate the site's reef accretion potential over time, which is graphed on the timeline in the `Reef Accretion Potential` section. Hover on a point in the timeline to update the `Restored` column of the `Baseline vs. Restored Impact` section with the values at that point.
 
 #### Calcifier Data
 
@@ -179,8 +179,6 @@ This tab contains a searchable, sortable, filterable table with all available sp
 Contains summary, background, author, source, and methodological information.
 
 ## Local Setup (optional)
-
-**Note: This process is only necessary to run the Reef Persistence Tool app locally. For easier access, click the link at the top of this document to launch the app immediately in the web browser.**
 
 ### Installation
 
@@ -236,8 +234,8 @@ source("path/to/launch_app_quiet.R")
 
 ## Artificial Intelligence Disclosure
 
-Claude Opus 4.8 was employed in July - September 2026 to convert the original Shiny bootstrapPage logic to dashboardPage logic, and to assist in organizing the app layout and connecting widgets to their intended functions. All code was reviewed, tested, and validated by the authors to ensure correctness and reproducibility. Any use of trade, firm, or product names is for descriptive purposes only and does not imply endorsement by the U.S. Government.
+Claude Opus 4.8 was employed in July - October 2026 to convert the original Shiny bootstrapPage logic to dashboardPage logic, and to assist in organizing the app layout and connecting widgets to their intended functions. All code was reviewed, tested, and validated by the authors to ensure correctness and reproducibility. Any use of trade, firm, or product names is for descriptive purposes only and does not imply endorsement by the U.S. Government.
 
 ## Recommended Citation
 
-Jenkins, C.M., Toth, L.T., and Morris, J., 2026, Reef Persistence Tool Version 1.0: U.S. Geological Survey software release, [DOI placeholder].
+Jenkins, C.M., Toth, L.T., Morris, J., and Enochs, I., 2026, Reef Persistence Tool Version 1.0: U.S. Geological Survey software release, [DOI placeholder].
