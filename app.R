@@ -569,10 +569,11 @@ get_dhw_intrvl <- function(s, subregion) {
 
   region <- region_from_subregion(subregion)
 
-  sp_dhw_slopes_region <- subset(sp_dhw_slopes, Region == region)
-  if (length(sp_dhw_slopes_region) == 0) { # Use region-generic rate if region not present.
-    sp_dhw_slopes_region <- subset(sp_dhw_slopes, Region == "Cross-region")
-  }
+  # Use cross-region slopes by default (these relationships are the most statistically significant).
+  sp_dhw_slopes_region <- subset(sp_dhw_slopes, Region == "Cross-region")
+  # if (length(sp_dhw_slopes_region) == 0) { # Use region-generic rate if region not present.
+  #   sp_dhw_slopes_region <- subset(sp_dhw_slopes, Region == "Cross-region")
+  # }
 
   sp_dhw_slope <- subset(sp_dhw_slopes_region, Species == s)$Slope
   # NOTE: In this dataset, the lower bound designates a more severe DHW response.
@@ -590,8 +591,6 @@ get_dhw_intrvl <- function(s, subregion) {
 
   if (is.null(sp_dhw_slope) || length(sp_dhw_slope) == 0) { # If still not found, use mean rate
     sp_dhw_slope <- sp_dhw_slopes_region$mean_slope[1]
-    # Only Florida Keys and Dry Tortugas have real regional confidence intervals.
-    # Other regions repeat their mean values.
     sp_dhw_lower <- sp_dhw_slopes_region$mean_slope_lower[1]
     sp_dhw_upper <- sp_dhw_slopes_region$mean_slope_upper[1]
   }
@@ -726,8 +725,8 @@ build_calcifier_table <- function(subregion) {
       Species             = s,
       Morphology          = morph_class(s),
       Calc_rate_kg_m2_yr  = get1(calc_rates, "Taxon", s, "rate"),
-      Calc_calc_rate_lo        = if ("lower_bound" %in% names(calc_rates)) get1(calc_rates, "Taxon", s, "lower_bound") else NA_real_,
-      Calc_calc_rate_hi        = if ("upper_bound" %in% names(calc_rates)) get1(calc_rates, "Taxon", s, "upper_bound") else NA_real_,
+      Calc_calc_rate_lo   = if ("lower_bound" %in% names(calc_rates)) get1(calc_rates, "Taxon", s, "lower_bound") else NA_real_,
+      Calc_calc_rate_hi   = if ("upper_bound" %in% names(calc_rates)) get1(calc_rates, "Taxon", s, "upper_bound") else NA_real_,
       Planar_growth_mm_yr = get1(growth_rates, "name", s, "planar_mean"),
       Planar_growth_lo    = get1(growth_rates, "name", s, "planar_lwr"),
       Planar_growth_hi    = get1(growth_rates, "name", s, "planar_upr"),
@@ -2129,8 +2128,8 @@ unique_jenks_breaks <- function(x, n = 5) {
 #gross_breaks <- quintile_breaks(df$grossE_G)
 #cover_breaks <- quintile_breaks(df$hardCoral_PrctCvr)
 
-gross_breaks <- unique_jenks_breaks(df$grossE_G)
-cover_breaks <- unique_jenks_breaks(df$hardCoral_PrctCvr)
+gross_breaks <- c(0, 0.5, 1, 2, 4, 6, 10) # unique_jenks_breaks(df$grossE_G)
+cover_breaks <- c(0, 5, 10, 15, 20, 30, 40, 60) #unique_jenks_breaks(df$hardCoral_PrctCvr)
 
 # White-to-red palettes ----
 # Used for the "Symbolize by" numeric options.
@@ -2953,14 +2952,14 @@ body <- dashboardBody(
               ticks = TRUE, width = "100%"
             ),
 
-            # Gross bioerosion range (quintile breaks as ticks)
+            # Gross bioerosion range (custom breaks as ticks)
             sliderTextInput("filter_gross_range", tags$strong("Gross bioerosion (kg CaCO₃/m²/yr)"),
               choices = gross_breaks,
               selected = c(gross_breaks[1], gross_breaks[length(gross_breaks)]),
               grid = TRUE, width = "100%"
             ),
 
-            # Current coral cover range (quintile breaks as ticks)
+            # Current coral cover range (custom breaks as ticks)
             sliderTextInput("filter_cover_range", tags$strong("Current coral cover (%)"),
               choices = cover_breaks,
               selected = c(cover_breaks[1], cover_breaks[length(cover_breaks)]),
