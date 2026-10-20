@@ -194,13 +194,13 @@ named_reefs_sf <- tryCatch(
 )
 
 # Additional named reefs from FKNMS
-named_reefs_sf_fknms <- tryCatch(
-  sf::st_transform(
-    sf::st_read(here("data", "named_reefs", "named_reefs_fknms.shp"), quiet = TRUE),
-    4326
-  ),
-  error = function(e) NULL
-)
+# named_reefs_sf_fknms <- tryCatch(
+#   sf::st_transform(
+#     sf::st_read(here("data", "named_reefs", "named_reefs_fknms.shp"), quiet = TRUE),
+#     4326
+#   ),
+#   error = function(e) NULL
+# )
 
 # Pastel palette keyed to the Region field
 region_levels <- sort(unique(regions_sf$Region))
@@ -4346,8 +4346,8 @@ server <- function(input, output, session) {
     proxy <- leafletProxy("mymap") |>
       clearGroup("named_reefs")
 
-    labs <- as.character(named_reefs_sf$Location)
-    labs_fknms <- as.character(named_reefs_sf_fknms$Reef_Name)
+    labs <- as.character(named_reefs_sf$Reef_Name)
+    # labs_fknms <- as.character(named_reefs_sf_fknms$Reef_Name)
 
     # Only display named-reef labels above zoom 8. Depending on the live zoom
     # redraws (adds/removes the group) as the user zooms in/out.
@@ -4360,32 +4360,13 @@ server <- function(input, output, session) {
 
 
     proxy |>
-      addPolygons(
-        data = named_reefs_sf,
-        weight = 1, color = "#add8e6",
-        fillColor = "#add8e6", fillOpacity = 0.3,
-        stroke = TRUE, opacity = 0.6,
-        group = "named_reefs",
-        options = pathOptions(pane = "named_reefs_pane"),
-        label = labs,
-        labelOptions = labelOptions(
-          noHide = TRUE, direction = "center", textOnly = TRUE,
-          style = list(
-            "color" = "white",
-            "font-weight" = "bold",
-            "font-size" = "14px",
-            "text-shadow" =
-              "-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000"
-          )
-        )
-      ) |>
       addMarkers(
-        data = named_reefs_sf_fknms,
+        data = named_reefs_sf,
         icon = coral_icon,
         popup = ~paste0(Reef_Name, "<br/>Designation: ", Sanctuary_),
         group = "named_reefs",
         options = pathOptions(pane = "named_reefs_pane"),
-        label = labs_fknms,
+        label = labs,
         labelOptions = labelOptions(
           noHide = TRUE, direction = "center", textOnly = TRUE, offset = c(0, -20),
           style = list(
