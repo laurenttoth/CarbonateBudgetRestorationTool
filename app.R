@@ -756,7 +756,7 @@ build_calcifier_table <- function(subregion) {
     "Outplant Mortality\nSE (%)"
   )
   colnames(out) <- col_names
-  out[num_cols] <- lapply(out[num_cols], function(x) round(x, 3))
+  out[num_cols] <- lapply(out[num_cols], function(x) round(x, 2))
   out
 }
 
@@ -5183,25 +5183,42 @@ output$restoration_mix_inputs <- renderUI({
       live_n <- isolate(input[[nid]]); n_val <- if (!is.null(live_n)) live_n else NA
       live_o <- isolate(input[[oid]]); o_val <- if (!is.null(live_o)) live_o else NA
 
-      # Multi-year outplanting applies ONLY to count-driven species. A target-
-      # driven species is assumed to be a single outplanting effort.
-      is_count_mode <- identical(isolate(mix_active_mode[[s_]]), "count") &&
-                       !is.na(n_val) && n_val > 0
-      show_extra <- length(extra_years) > 0 && is_count_mode
+      # Multi-year outplanting now applies to EVERY species that is not fixed to
+      # a user-submitted target cover. (Target-driven species are a single
+      # outplanting effort, so their dropdown is suppressed.) The sub-panel is
+      # created immediately when extra years exist, regardless of whether an
+      # outplant count has been entered yet.
+      is_target_mode <- identical(isolate(mix_active_mode[[s_]]), "target") &&
+                        !is.na(t_val) && t_val > 0
+      show_extra <- length(extra_years) > 0 && !is_target_mode
 
       # Collapsible container id for the per-year sub-rows.
       sub_id <- paste0("mix_extra_", s_)
 
-      # Chevron toggles the sub-panel (only rendered when extra years apply).
+      # Restore this species' prior expand state (default collapsed).
+      is_open <- isTRUE(isolate(mix_extra_expanded[[s_]]))
+
+      # Chevron toggles the sub-panel AND records the new state via a Shiny
+      # input (mix_extra_toggle) so the open/closed set survives re-renders.
+      # Target-driven species render a disabled, caret-less placeholder instead.
       chevron <- if (show_extra) {
         tags$span(
+          class = "mix-extra-chevron",
           style = "cursor:pointer; flex:0 0 auto; padding:4px 2px;",
           onclick = sprintf(
-            "var b=document.getElementById('%s'); b.style.display=(b.style.display==='none')?'block':'none';",
-            sub_id),
-          icon("chevron-down")
+            paste0(
+              "var b=document.getElementById('%s');",
+              "var open=(b.style.display==='none');",
+              "b.style.display=open?'block':'none';",
+              "Shiny.setInputValue('mix_extra_toggle',",
+              "{id:'%s', open:open, nonce:Math.random()},",
+              "{priority:'event'});"
+            ),
+            sub_id, s_),
+          icon(if (is_open) "chevron-up" else "chevron-down")
         )
       } else {
+        # Space-holder so columns stay aligned; no caret for target-driven rows.
         tags$span(style = "flex:0 0 auto; width:14px;", "")
       }
 
@@ -5274,7 +5291,9 @@ output$restoration_mix_inputs <- renderUI({
 
       tagList(
         y0_row,
-        tags$div(id = sub_id, style = "display:none;", tagList(sub_rows))
+        tags$div(id = sub_id,
+                 style = if (is_open) "display:block;" else "display:none;",
+                 tagList(sub_rows))
       )
     })
 
@@ -5287,10 +5306,36 @@ output$restoration_mix_inputs <- renderUI({
       "add_baseline_species", label = NULL,
       choices = c("+ Add species..." = "", remaining),
       selected = "",
-      options = list(placeholder = "+ Add species...                                   ")
+      options = list(placeholder = "+ Add species...                             ")
     )
 
-    tagList(tags$div(style = "margin-top: 6px; display:flex; justify-content:flex-start", picker), rows)
+    # "Expand/collapse all" button: only shown when extra years exist (i.e. at
+    # least one species carries an extra-year dropdown). Hidden otherwise. Its
+    # label flips based on whether every expandable species is currently open.
+    has_extra_dropdowns <- length(extra_years) > 0 &&
+      any(vapply(mix_species(), function(s) {
+        s_ <- gsub("[^A-Za-z0-9]", "_", s)
+        !(identical(isolate(mix_active_mode[[s_]]), "target") &&
+          !is.null(isolate(input[[paste0("target_", s_)]])) &&
+          !is.na(isolate(input[[paste0("target_", s_)]])) &&
+          isolate(input[[paste0("target_", s_)]]) > 0)
+      }, logical(1)))
+
+    expand_all_btn <- if (has_extra_dropdowns) {
+      actionButton("mix_expand_all", "Expand/collapse all",
+                   icon = icon("angles-down"), class = "btn-sm",
+                   style = "margin-left:10px; margin-bottom:15px;")
+    } else {
+      NULL
+    }
+
+    tagList(
+      tags$div(
+        style = "margin-top: 6px; display:flex; align-items:center; justify-content:flex-start;",
+        picker, expand_all_btn
+      ),
+      rows
+    )
   })
 
   # Helper: species in the mix that are true corals (exclude UC).
@@ -5343,6 +5388,23 @@ output$restoration_mix_inputs <- renderUI({
     }, delay = 2.0)
   }, ignoreInit = TRUE)
 
+  # Also repaint the blue driver-cell borders whenever mix_repaint() fires
+  # (extra-year submission, per-species toggles, target-driven collapses). The
+  # grid rebuild drops the CSS classes, so re-apply them from the remembered
+  # mix_active_mode. Deferred so the freshly-rendered inputs exist in the DOM.
+  observeEvent(mix_repaint(), {
+    sp <- mix_species()
+    if (length(sp) == 0) return()
+    modes <- setNames(lapply(sp, function(s) {
+      isolate(mix_active_mode[[gsub("[^A-Za-z0-9]", "_", s)]])
+    }), sp)
+    later::later(function() {
+      shiny::withReactiveDomain(session, {
+        for (s in sp) paint_mix_border(s, modes[[s]])
+      })
+    }, delay = 0.3)
+  }, ignoreInit = TRUE)
+
   # Set TRUE while the result-writer pushes solved Target/Outplants values, so
   # the count/target cross-clearing observers don't fire on those programmatic
   # updates and wipe what we just wrote.
@@ -5357,6 +5419,51 @@ output$restoration_mix_inputs <- renderUI({
   # to decide which cell to honor, so a result-populated cell never steals
   # priority on re-run.
   mix_active_mode <- reactiveValues()
+
+  # ---- Extra-year dropdown expansion state ----
+  # Which species' extra-year sub-panels are currently expanded (open). Keyed by
+  # sanitized species id (s_). Persisted across grid re-renders so that adding a
+  # species / submitting more years doesn't collapse open panels. Written by the
+  # per-species toggle observer; read by the grid renderer to set initial
+  # display state, and by the "Expand/collapse all" button.
+  mix_extra_expanded <- reactiveValues()
+
+  # Record a single-species expand/collapse toggle from the chevron click so the
+  # open/closed set is remembered across grid re-renders. The client sets
+  # mix_extra_toggle = {id, open, nonce}; we store `open` keyed by species id.
+  observeEvent(input$mix_extra_toggle, {
+    tog <- input$mix_extra_toggle
+    if (is.null(tog) || is.null(tog$id)) return()
+    mix_extra_expanded[[tog$id]] <- isTRUE(tog$open)
+  }, ignoreInit = TRUE)
+
+  # "Expand/collapse all": if every expandable species is already open, collapse
+  # them all; otherwise expand all that are not currently open. Updates the
+  # remembered state then forces a repaint so the grid re-renders with the new
+  # display + caret directions.
+  observeEvent(input$mix_expand_all, {
+    extra_years <- additional_outplant_years()
+    if (length(extra_years) == 0) return()
+
+    # Expandable = every species that is NOT fixed to a submitted target cover.
+    expandable <- Filter(function(s) {
+      s_ <- gsub("[^A-Za-z0-9]", "_", s)
+      tv <- isolate(input[[paste0("target_", s_)]])
+      is_target <- identical(isolate(mix_active_mode[[s_]]), "target") &&
+                   !is.null(tv) && !is.na(tv) && tv > 0
+      !is_target
+    }, mix_species())
+
+    if (length(expandable) == 0) return()
+
+    ids <- vapply(expandable, function(s) gsub("[^A-Za-z0-9]", "_", s), character(1))
+    all_open <- all(vapply(ids, function(s_) isTRUE(isolate(mix_extra_expanded[[s_]])),
+                           logical(1)))
+    new_state <- !all_open   # collapse if all open, else expand all
+    for (s_ in ids) mix_extra_expanded[[s_]] <- new_state
+
+    mix_repaint(isolate(mix_repaint()) + 1)
+  }, ignoreInit = TRUE)
 
   # Toggle the blue border to match a species' active mode. Called after every
   # user edit and on load-time seeding.
@@ -5540,12 +5647,15 @@ output$restoration_mix_inputs <- renderUI({
             paint_mix_border(sp_orig, isolate(mix_active_mode[[sp_]]))
           }, ignoreInit = TRUE)
           # Target edited by the user -> becomes the active input: clear the
-          # Outplants cell, mark target active, paint border, fill geom.
+          # Outplants cell, mark target active, paint border, fill geom. A
+          # submitted target also DISABLES this species' extra-year dropdown
+          # (removes the caret) and forces a repaint so the change is immediate.
           observeEvent(input[[tid]], {
             if (isolate(mix_suppress())) return()
             tgt  <- input[[tid]]
             base <- .safe_num(input[[paste0("base_", sp_)]])
-            if (!is.null(tgt) && !is.na(tgt)) {
+            prev_mode <- isolate(mix_active_mode[[sp_]])
+            if (!is.null(tgt) && !is.na(tgt) && tgt > 0) {
               cnt <- isolate(input[[nid]])
               if (!is.null(cnt) && !is.na(cnt)) {
                 updateNumericInput(session, nid, value = NA)
@@ -5559,13 +5669,59 @@ output$restoration_mix_inputs <- renderUI({
                   updateNumericInput(session, cid, value = OUTPLANT_COST_DEFAULT)
                 }
               }
+              # A target submission hides this species' extra-year panel. Force
+              # it closed (state) and repaint so the dropdown becomes a
+              # caret-less placeholder when extra years are in play.
+              if (length(isolate(additional_outplant_years())) > 0) {
+                mix_extra_expanded[[sp_]] <- FALSE
+                mix_repaint(isolate(mix_repaint()) + 1)
+              }
             } else {
-              # Target cleared. If it was the active mode, drop it.
+              # Target cleared/zeroed. If it was the active mode, drop it and
+              # restore the extra-year dropdown via a repaint.
               if (identical(mix_active_mode[[sp_]], "target")) {
                 mix_active_mode[[sp_]] <- NA_character_
+                if (length(isolate(additional_outplant_years())) > 0) {
+                  mix_repaint(isolate(mix_repaint()) + 1)
+                }
               }
             }
             paint_mix_border(sp_orig, isolate(mix_active_mode[[sp_]]))
+          }, ignoreInit = TRUE)
+
+          # ---- Propagate Y0 diameter -> all extra-year diameter cells ----
+          # Any change (user OR programmatic) to this species' Year-0 "Avg.
+          # outplant diameter" is pushed to every extra-year diam_<s>_yN cell,
+          # so the per-year cells track the master value. Only acts while extra
+          # years exist. Guarded against the no-op write that would otherwise
+          # re-trigger this observer in a loop.
+          observeEvent(input[[did]], {
+            ey <- isolate(additional_outplant_years())
+            if (length(ey) == 0) return()
+            val <- input[[did]]
+            for (yr in ey) {
+              id_y <- paste0("diam_", sp_, "_y", yr)
+              cur  <- isolate(input[[id_y]])
+              same <- (is.null(val) && is.null(cur)) ||
+                      (!is.null(val) && !is.null(cur) && !is.na(val) &&
+                       !is.na(cur) && isTRUE(all.equal(val, cur)))
+              if (!same) updateNumericInput(session, id_y, value = val)
+            }
+          }, ignoreInit = TRUE)
+
+          # ---- Propagate Y0 cost -> all extra-year cost cells ----
+          observeEvent(input[[cid]], {
+            ey <- isolate(additional_outplant_years())
+            if (length(ey) == 0) return()
+            val <- input[[cid]]
+            for (yr in ey) {
+              id_y <- paste0("cost_", sp_, "_y", yr)
+              cur  <- isolate(input[[id_y]])
+              same <- (is.null(val) && is.null(cur)) ||
+                      (!is.null(val) && !is.null(cur) && !is.na(val) &&
+                       !is.na(cur) && isTRUE(all.equal(val, cur)))
+              if (!same) updateNumericInput(session, id_y, value = val)
+            }
           }, ignoreInit = TRUE)
         })
         already <- c(already, key_n)
@@ -5675,15 +5831,37 @@ output$restoration_mix_inputs <- renderUI({
     "Solenastrea bournoni",  "Stephanocoenia intersepta"
   )
 
-  # Reset every Species-Mix target input back to blank (NA).
+  # Reset every Species-Mix target input back to blank (NA). Clears the Year-0
+  # cells (target / diameter / cost / outplants / outplants-per-cluster) AND the
+  # corresponding per-year cells in every extra-year sub-panel (diameter / cost /
+  # outplants / outplants-per-cluster). Suppress the mix cross-clearing observers
+  # during the sweep so these programmatic NA writes don't set/clear active modes
+  # or trigger propagation; active modes are reset explicitly afterward.
   observeEvent(input$reset_mix, {
+    ey <- additional_outplant_years()
+    mix_suppress(TRUE)
     for (s in mix_species()) {
       s_ <- gsub("[^A-Za-z0-9]", "_", s)
+      # Year-0 cells (now including opc).
       updateNumericInput(session, paste0("target_", s_), value = NA)
       updateNumericInput(session, paste0("diam_",   s_), value = NA)
       updateNumericInput(session, paste0("cost_",   s_), value = NA)
       updateNumericInput(session, paste0("count_",  s_), value = NA)
+      updateNumericInput(session, paste0("opc_",    s_), value = NA)
+      # Per-year cells in every extra-year sub-panel.
+      for (yr in ey) {
+        updateNumericInput(session, paste0("diam_",  s_, "_y", yr), value = NA)
+        updateNumericInput(session, paste0("cost_",  s_, "_y", yr), value = NA)
+        updateNumericInput(session, paste0("count_", s_, "_y", yr), value = NA)
+        updateNumericInput(session, paste0("opc_",   s_, "_y", yr), value = NA)
+      }
+      # Drop the active driver mode for this species.
+      mix_active_mode[[s_]] <- NA_character_
     }
+    # Release suppression after the update messages have been queued.
+    session$onFlushed(function() mix_suppress(FALSE), once = TRUE)
+    # Repaint so the now-cleared driver cells lose their blue borders.
+    mix_repaint(isolate(mix_repaint()) + 1)
     showNotification("Cleared restoration targets.", type = "message")
   })
 
