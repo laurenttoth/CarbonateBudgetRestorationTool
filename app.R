@@ -670,11 +670,11 @@ OUTPLANT_COST_DEFAULT <- 100  # $
 
 # Special pseudo-taxa (not grown as corals) ----
 UC_TAXON  <- "REQUIRED Unconsolidated substrate"
-OLB_TAXON <- "REQUIRED Other living benthos"
+SLB_TAXON <- "REQUIRED Stable living benthos"
 CCA_TAXON <- "Crustose coralline algae"
 
 # Is this taxon a non-growing reserved/benthos pseudo-taxon?
-is_reserved_taxon <- function(s) s %in% c(UC_TAXON, OLB_TAXON)
+is_reserved_taxon <- function(s) s %in% c(UC_TAXON, SLB_TAXON)
 
 # Morphology class for a species (branching / massive / weedy-other) ----
 # Hoisted from build_calcifier_table so the Restoration Mix grid can reuse it.
@@ -1381,33 +1381,33 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
                                   sim_duration, rest_horizon,
                                   bleaching_severity, bleaching_frequency,
                                   target_cover_df, extra_years_df = NULL,
-                                  olb_pct = 0, progress_cb = NULL) {
+                                  slb_pct = 0, progress_cb = NULL) {
 
-  # ---- Reserved space: Other living benthos (OLB) ----
-  # OLB is permanently reserved and never grown. The competable area that all
-  # growing populations (corals + CCA) may occupy is reduced by OLB up front.
-  olb_pct <- if (is.null(olb_pct) || is.na(olb_pct)) NA_real_ else as.numeric(olb_pct)
-  if (!is.finite(olb_pct) || olb_pct < 0) {
-    log_msg("---- Error: 'REQUIRED Other living benthos' must be a number >= 0. ----")
-    showNotification("Error: 'REQUIRED Other living benthos' cover (>= 0) is required.",
+  # ---- Reserved space: Stable living benthos (SLB) ----
+  # SLB is permanently reserved and never grown. The competable area that all
+  # growing populations (corals + CCA) may occupy is reduced by SLB up front.
+  slb_pct <- if (is.null(slb_pct) || is.na(slb_pct)) NA_real_ else as.numeric(slb_pct)
+  if (!is.finite(slb_pct) || slb_pct < 0) {
+    log_msg("---- Error: 'REQUIRED Stable living benthos' must be a number >= 0. ----")
+    showNotification("Error: 'REQUIRED Stable living benthos' cover (>= 0) is required.",
                      type = "error")
     return(NULL)
   }
-  olb_pct        <- min(olb_pct, 100)
-  competable_area <- site_area * (1 - olb_pct / 100)   # coral + CCA ceiling
+  slb_pct        <- min(slb_pct, 100)
+  competable_area <- site_area * (1 - slb_pct / 100)   # coral + CCA ceiling
   if (competable_area <= 0) {
-    log_msg("---- Error: Other living benthos reserves all available space. ----")
-    showNotification("Error: Other living benthos leaves no space for growth.",
+    log_msg("---- Error: Stable living benthos reserves all available space. ----")
+    showNotification("Error: Stable living benthos leaves no space for growth.",
                      type = "error")
     return(NULL)
   }
 
-  # Guard: refuse if total target cover exceeds the competable (post-OLB) space.
+  # Guard: refuse if total target cover exceeds the competable (post-SLB) space.
   total_target_pct <- sum(target_cover_df$target_cvr_pct, na.rm = TRUE)
-  cap_pct <- 100 - olb_pct
+  cap_pct <- 100 - slb_pct
   if (is.finite(total_target_pct) && total_target_pct > cap_pct) {
-    log_msg(sprintf("---- Error: Target cover cannot exceed %.1f%% (100%% - OLB). ----", cap_pct))
-    showNotification(sprintf("Error: Target cover cannot exceed %.1f%% (100%% minus Other living benthos).", cap_pct),
+    log_msg(sprintf("---- Error: Target cover cannot exceed %.1f%% (100%% - SLB). ----", cap_pct))
+    showNotification(sprintf("Error: Target cover cannot exceed %.1f%% (100%% minus Stable living benthos).", cap_pct),
                      type = "error")
     return(NULL)
     # return(list(budget_df = data.frame(),
@@ -1876,7 +1876,7 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
   coral_area_hi   <- coral_area_orig_hi + coral_area_new_hi
 
   # Coral may overgrow UC + CCA but never exceed the COMPETABLE area
-  # (site_area minus permanently-reserved OLB).
+  # (site_area minus permanently-reserved SLB).
   cap_factor <- function(area_vec) {
     ifelse(area_vec > competable_area & area_vec > 0, competable_area / area_vec, 1)
   }
@@ -1921,7 +1921,7 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
   # may overgrow CCA (and UC). The uncovered CCA area each year is the smaller
   # of (grown CCA area) and (space left after coral). CCA calcifies over that
   # uncovered area. Microbioerosion is recomputed from remaining UC area.
-  # All space terms are bounded by competable_area (OLB is reserved).
+  # All space terms are bounded by competable_area (SLB is reserved).
   uc_area0  <- site_area * uc_pct / 100
   cca_rows  <- target_cover_df[str_detect(target_cover_df$taxon, "algae"), , drop = FALSE]
 
@@ -1997,7 +1997,7 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
     end_cover_by_species = end_cover_by_species,
     outplants = sum(outplants_by_species),
     cost      = total_cost,
-    olb_pct   = olb_pct,
+    slb_pct   = slb_pct,
     competable_area = competable_area,
     pop_series = pop_series,                       # per-species baseline/outplant yearly counts
     cover_by_species_yearly = cover_by_species_yearly  # per-species capped % cover per year
@@ -2111,12 +2111,6 @@ habitat_choices <- sort(unique(df$HABITAT_TYPE))
 year_min <- min(df$YEAR, na.rm = TRUE)
 year_max <- max(df$YEAR, na.rm = TRUE)
 
-quintile_breaks <- function(x) {
-  x <- x[is.finite(x)]
-  if (length(x) == 0) return(c(0, 1))
-  round(unname(stats::quantile(x, probs = seq(0, 1, 0.2), na.rm = TRUE)), 2)
-}
-
 unique_jenks_breaks <- function(x, n = 5) {
   x <- x[is.finite(x)]
   if (length(x) == 0) return(c(0, 1))
@@ -2125,11 +2119,12 @@ unique_jenks_breaks <- function(x, n = 5) {
   unique(brks)
 }
 
-#gross_breaks <- quintile_breaks(df$grossE_G)
-#cover_breaks <- quintile_breaks(df$hardCoral_PrctCvr)
-
-gross_breaks <- c(0, 0.5, 1, 2, 4, 6, 10) # unique_jenks_breaks(df$grossE_G)
-cover_breaks <- c(0, 5, 10, 15, 20, 30, 40, 60) #unique_jenks_breaks(df$hardCoral_PrctCvr)
+# Custom breaks for the Home-tab sliders
+gross_breaks <- c(0, 0.5, 1, 2, 4, 6, 10)
+cover_breaks <- c(0, 5, 10, 15, 20, 30, 40, 60)
+# Actual maximum data values, rounded up to pretty values
+gross_max <- 10
+cover_max <- 60
 
 # White-to-red palettes ----
 # Used for the "Symbolize by" numeric options.
@@ -2807,11 +2802,11 @@ body <- dashboardBody(
         'baseline_delete_cache': 'Delete the cached baseline input. The original input file will be unaffected.',
         'reset_mix': 'Clear all input cells in the Restoration Mix except Baseline Cover.',
         'additional_outplant_years': 'Comma-separated integer years (after Year 0) at which to place additional outplants. Each year becomes an extra row in count-driven species dropdowns.',
-        'base_REQUIRED_Other_living_benthos': 'Percent cover of other living benthos (sponges, soft corals, etc.). This space is considered 𝐮𝐧𝐚𝐯𝐚𝐢𝐥𝐚𝐛𝐥𝐞 for calcifier growth. A value of 0 or greater is required.',
+        'base_REQUIRED_Stable_living_benthos': 'Percent cover of Stable living benthos (sponges, soft corals, etc.). This space is considered 𝐮𝐧𝐚𝐯𝐚𝐢𝐥𝐚𝐛𝐥𝐞 for calcifier growth. A value of 0 or greater is required.',
         'base_REQUIRED_Unconsolidated_substrate': 'Percent cover of unconsolidated substrate (sand, rubble, etc.). This value is used to determine the available non-coral consolidated substrate affected by microbioerosion. This area is considered 𝐚𝐯𝐚𝐢𝐥𝐚𝐛𝐥𝐞 for calcifier growth.',
         'base_Crustose_coralline_algae': 'Percent cover of calcifying algae. This space is considered 𝐚𝐯𝐚𝐢𝐥𝐚𝐛𝐥𝐞 for other calcifier growth.',
         'sim_duration': 'Number of years to project reef growth into the future.',
-        'rest_horizon': 'Target year by which the desired coral cover should be reached through outplanting and and projected coral growth.',
+        'rest_horizon': 'Target year by which the desired coral cover should be reached through outplanting and projected coral growth.',
         'dhw': 'Thermal-stress severity of each bleaching event, in degree-heating weeks.',
         'bleach_events': 'How often bleaching occurs, expressed as events per five-year period.',
         'scenario_project': 'A project name which groups related scenarios together. Used to build the suggested filename when saving a result.',
@@ -2953,17 +2948,28 @@ body <- dashboardBody(
             ),
 
             # Gross bioerosion range (custom breaks as ticks)
-            sliderTextInput("filter_gross_range", tags$strong("Gross bioerosion (kg CaCO₃/m²/yr)"),
-              choices = gross_breaks,
-              selected = c(gross_breaks[1], gross_breaks[length(gross_breaks)]),
-              grid = TRUE, width = "100%"
+            # sliderTextInput("filter_gross_range", tags$strong("Gross bioerosion (kg CaCO₃/m²/yr)"),
+            #   choices = gross_breaks,
+            #   selected = c(gross_breaks[1], gross_breaks[length(gross_breaks)]),
+            #   grid = TRUE, width = "100%"
+            # ),
+            sliderInput("filter_gross_range", tags$strong("Gross bioerosion (kg CaCO₃/m²/yr)"),
+              min = 0, max = gross_max,
+              value = c(0, gross_max), step = 0.1, sep = "",
+              ticks = TRUE, width = "100%"
             ),
 
             # Current coral cover range (custom breaks as ticks)
-            sliderTextInput("filter_cover_range", tags$strong("Current coral cover (%)"),
-              choices = cover_breaks,
-              selected = c(cover_breaks[1], cover_breaks[length(cover_breaks)]),
-              grid = TRUE, width = "100%"
+            # sliderTextInput("filter_cover_range", tags$strong("Current coral cover (%)"),
+            #   choices = cover_breaks,
+            #   selected = c(cover_breaks[1], cover_breaks[length(cover_breaks)]),
+            #   grid = TRUE, width = "100%"
+            # ),
+
+            sliderInput("filter_cover_range", tags$strong("Current coral cover (%)"),
+              min = 0, max = cover_max,
+              value = c(0, cover_max), step = 1, sep = "",
+              ticks = TRUE, width = "100%", round = TRUE
             ),
 
             tags$hr(),
@@ -3221,14 +3227,14 @@ body <- dashboardBody(
             column(6,
               sliderTextInput(
                 inputId = "bleach_events",
-                label = tags$strong("Bleaching (Events / 5 years)"),
+                label = tags$strong("Frequency (events / 5 years)"),
                 choices = c(0, 1, 2, 5),
                 selected = 0,
                 grid = TRUE
               )
             ),
             column(6,
-              sliderInput("dhw", tags$strong("Degree-Heating Weeks"),
+              sliderInput("dhw", tags$strong("Intensity (degree-heating weeks)"),
                 min = 8, max = 24, value = 8, step = 1
               )
             )
@@ -3298,10 +3304,10 @@ body <- dashboardBody(
                               accept = ".json", buttonLabel = "Upload scenarios",
                               placeholder = "No files")
                   ),
-                  tags$div(style = "min-width:320px; margin-top:-20px",
+                  tags$div(style = "min-width:360px; margin-top:-20px",
                     selectInput("timeline_source", NULL,
                                 choices = c("Current" = "__current__"),
-                                selected = "__current__", width = "320px")
+                                selected = "__current__")
                   )
                 )
               ),
@@ -3426,7 +3432,23 @@ body <- dashboardBody(
             collapsible = TRUE,
             tags$p(style = "font-size:12px; color:#777; margin-bottom:4px;",
               "Click a row in the Comparison Table above to select a scenario."),
-            plotly::plotlyOutput("sc_population_timeline", height = "350px")
+            # Pinned species color legend (top-right) mirrors the Species
+            # Distribution pie grid; the plot sits to its left. The plot's own
+            # legend carries only the Baseline/Outplant line-style key.
+            div(
+              style = "position: relative;",
+              tags$div(
+                id = "sc_pop_legend",
+                style = "position: absolute; top: 150px; right: 0px; z-index: 20;
+                         width: 220px; max-height: 180px; overflow-y: auto;
+                         background: rgba(255,255,255,0.0); padding: 4px;",
+                uiOutput("sc_pop_legend_ui")
+              ),
+              div(
+                style = "margin-right: 100px;",
+                plotly::plotlyOutput("sc_population_timeline", height = "350px")
+              )
+            )
           )
         )
       ),
@@ -3892,7 +3914,7 @@ server <- function(input, output, session) {
       input[[paste0("count_",  s_)]]
     }
     input$base_REQUIRED_Unconsolidated_substrate
-    input$base_REQUIRED_Other_living_benthos
+    input$base_REQUIRED_Stable_living_benthos
 
     # Only advance automatically when reactive mode is ON.
     if (isTRUE(input$reactive_sim)) {
@@ -3946,7 +3968,7 @@ server <- function(input, output, session) {
 
     present <- baseline_species_list()  # live rows only
 
-    # UC and OLB must be PRESENT as rows AND a valid number >= 0 (0 allowed).
+    # UC and SLB must be PRESENT as rows AND a valid number >= 0 (0 allowed).
     # A removed row leaves a stale input value behind; treat it as missing.
     if (!(UC_TAXON %in% present)) {
       note("'Unconsolidated substrate' is required. Add it to the Restoration Mix.")
@@ -3957,16 +3979,16 @@ server <- function(input, output, session) {
       note("Provide a value of at least 0 for 'Unconsolidated substrate'.")
       return(FALSE)
     }
-    if (!(OLB_TAXON %in% present)) {
-      note("'Other living benthos' is required. Add it to the Restoration Mix.")
+    if (!(SLB_TAXON %in% present)) {
+      note("'Stable living benthos' is required. Add it to the Restoration Mix.")
       return(FALSE)
     }
-    olb <- .req_num(input$base_REQUIRED_Other_living_benthos)
-    if (isFALSE(olb)) {
-      note("Provide a value of at least 0 for 'Other living benthos'.")
+    slb <- .req_num(input$base_REQUIRED_Stable_living_benthos)
+    if (isFALSE(slb)) {
+      note("Provide a value of at least 0 for 'Stable living benthos'.")
       return(FALSE)
     }
-    sp <- setdiff(baseline_species_list(), c(UC_TAXON, OLB_TAXON))
+    sp <- setdiff(baseline_species_list(), c(UC_TAXON, SLB_TAXON))
     if (length(sp) == 0) {
       note("Submit at least one species to simulate.")
       return(FALSE)
@@ -4358,7 +4380,6 @@ server <- function(input, output, session) {
       return(proxy)
     }
 
-
     proxy |>
       addMarkers(
         data = named_reefs_sf,
@@ -4691,7 +4712,7 @@ server <- function(input, output, session) {
   # Scalar sim params repeated on every row. Shared by the download handler and
   # the cache writer (Simulate / Save scenario / Save baseline).
   build_baseline_df <- function() {
-    sp <- setdiff(baseline_species_list(), c(UC_TAXON, OLB_TAXON))
+    sp <- setdiff(baseline_species_list(), c(UC_TAXON, SLB_TAXON))
     if (length(sp) == 0) return(NULL)
     extra_years <- additional_outplant_years()
 
@@ -4761,8 +4782,8 @@ server <- function(input, output, session) {
       NA_real_, NA_real_, NA_real_, NA_real_, NA_real_
     )
     rows[[length(rows) + 1]] <- mk_row(
-      OLB_TAXON, 0,
-      .safe_num(input$base_REQUIRED_Other_living_benthos),
+      SLB_TAXON, 0,
+      .safe_num(input$base_REQUIRED_Stable_living_benthos),
       NA_real_, NA_real_, NA_real_, NA_real_, NA_real_
     )
 
@@ -5063,18 +5084,18 @@ server <- function(input, output, session) {
 #   count_<s>  Number of fragments to outplant. Drives model if Target cover is empty.
 #   opc_<s>    Outplants-per-cluster for this species.
 #   final_cover_<s> Percent cover at the end of the simulation.
-# UC, OLB, and CCA rows are a single base_<s> cell (no morphology, no target/diam/cost).
+# UC, SLB, and CCA rows are a single base_<s> cell (no morphology, no target/diam/cost).
 
 output$restoration_mix_inputs <- renderUI({
     mix_repaint()                    # dependency: force re-render on demand
     sp <- baseline_species_list()
     covers <- uploaded_covers()
     rus <- UC_TAXON
-    olb <- OLB_TAXON
+    slb <- SLB_TAXON
     extra_years <- additional_outplant_years()
 
     # Order the two reserved pseudo-taxa first: UC, then OLB.
-    reserved_present <- intersect(c(rus, olb), sp)
+    reserved_present <- intersect(c(rus, slb), sp)
     if (length(reserved_present)) sp <- c(reserved_present, setdiff(sp, reserved_present))
 
     make_id <- function(prefix, s) paste0(prefix, "_", gsub("[^A-Za-z0-9]", "_", s))
@@ -5118,9 +5139,9 @@ output$restoration_mix_inputs <- renderUI({
         ))
       }
 
-      # OLB (Other living benthos): Baseline cover only, reserved space. No
+      # SLB (Stable living benthos): Baseline cover only, reserved space. No
       # target/diam/cost/count/opc and no Final-cover column (never grown).
-      if (identical(s, olb)) {
+      if (identical(s, slb)) {
         return(tags$div(
           class = "mix-grid-row",
           style = "display:flex; align-items:center; gap:6px; margin-bottom:4px;",
@@ -5279,7 +5300,7 @@ output$restoration_mix_inputs <- renderUI({
     })
 
     remaining <- setdiff(unique(taxa), sp)
-    reserved_remaining <- intersect(c(rus, olb), remaining)
+    reserved_remaining <- intersect(c(rus, slb), remaining)
     if (length(reserved_remaining)) {
       remaining <- c(reserved_remaining, setdiff(remaining, reserved_remaining))
     }
@@ -5321,7 +5342,7 @@ output$restoration_mix_inputs <- renderUI({
 
   # Helper: species in the mix that are true corals (exclude UC).
   mix_species <- reactive({
-    setdiff(baseline_species_list(), c(UC_TAXON, OLB_TAXON))
+    setdiff(baseline_species_list(), c(UC_TAXON, SLB_TAXON))
   })
 
   # Parse the "Additional outplanting years" text box into a clean integer
@@ -5896,7 +5917,7 @@ output$restoration_mix_inputs <- renderUI({
         )
     sim_duration <- .safe_num(input$sim_duration)
     unconsolidated_pct_cvr <- .safe_num(input$base_REQUIRED_Unconsolidated_substrate)
-    sp <- setdiff(baseline_species_list(), c(UC_TAXON, OLB_TAXON))
+    sp <- setdiff(baseline_species_list(), c(UC_TAXON, SLB_TAXON))
     ids <- paste0("base_", gsub("[^A-Za-z0-9]", "_", sp))
     # Exclude CCA from cover summation
     sum_cover_ids <- NULL
@@ -5960,6 +5981,41 @@ output$restoration_mix_inputs <- renderUI({
     })
   })
 
+  # Source-aware baseline values for the rt_baseline_* value boxes. When the
+  # timeline source is a saved scenario, use THAT scenario's stored baseline
+  # (so the value boxes match the timeline being displayed). When the source is
+  # "Current" (or no upload selected), fall back to the live baseline_metrics().
+  # Falls back field-by-field to live metrics if a saved field is missing.
+  rt_baseline_current <- reactive({
+    scn <- timeline_scenario_obj()
+    if (!is.null(scn)) {
+      # Prefer the saved scenario's Year-0 baseline, if present. Saved scenarios
+      # also carry a yearly_rap series whose first row is the baseline; use its
+      # cover/budget/rap_orig when the scalar fields are absent.
+      sr <- if (series_len(scn$yearly_rap) > 0) scn$yearly_rap else NULL
+      b_cover <- scn$baseline_cover
+      b_budg  <- scn$baseline_budget
+      b_rap   <- scn$baseline_rap
+      if ((is.null(b_cover) || is.na(.safe_num(b_cover))) && !is.null(sr)) {
+        b_cover <- series_col(sr, "cover")[1]
+      }
+      if ((is.null(b_budg) || is.na(.safe_num(b_budg))) && !is.null(sr)) {
+        b_budg <- series_col(sr, "budget")[1]
+      }
+      if ((is.null(b_rap) || is.na(.safe_num(b_rap))) && !is.null(sr)) {
+        b_rap <- series_col(sr, "rap_orig")[1]
+      }
+      return(list(
+        cover  = .safe_num(b_cover),
+        budget = .safe_num(b_budg),
+        rap    = .safe_num(b_rap)
+      ))
+    }
+    # "Current": live baseline.
+    bm <- baseline_metrics()
+    list(cover = bm$cover, budget = bm$budget, rap = bm$rap)
+  })
+
   # Baseline growth series for the timeline (originals only). Available as soon
   # as species + covers + subregion/habitat are set, independent of any target.
   baseline_growth <- reactive({
@@ -5974,7 +6030,7 @@ output$restoration_mix_inputs <- renderUI({
     if (site_area <= 0) site_area <- 100
     req(nzchar(habitat), nzchar(subregion))
 
-    sp <- setdiff(baseline_species_list(), c(UC_TAXON, OLB_TAXON))
+    sp <- setdiff(baseline_species_list(), c(UC_TAXON, SLB_TAXON))
     if (length(sp) == 0) return(NULL)
 
     bdf <- data.frame(taxon = character(), current_cvr_pct = numeric(), stringsAsFactors = FALSE)
@@ -6065,12 +6121,12 @@ output$restoration_mix_inputs <- renderUI({
     sim_duration  <- .safe_num(input$sim_duration)
     rest_horizon  <- .safe_num(input$rest_horizon)
 
-    # Other living benthos: required numeric >= 0 (reserved, non-growing space).
-    olb_raw <- input$base_REQUIRED_Other_living_benthos
-    olb_pct <- if (is.null(olb_raw) || is.na(olb_raw)) NA_real_ else as.numeric(olb_raw)
-    if (!is.finite(olb_pct) || olb_pct < 0) {
-      log_msg("---- Error: 'REQUIRED Other living benthos' (>= 0) must be provided. ----")
-      showNotification("Error: Enter 'REQUIRED Other living benthos' cover (>= 0) before simulating.",
+    # Stable living benthos: required numeric >= 0 (reserved, non-growing space).
+    slb_raw <- input$base_REQUIRED_Stable_living_benthos
+    slb_pct <- if (is.null(slb_raw) || is.na(slb_raw)) NA_real_ else as.numeric(slb_raw)
+    if (!is.finite(slb_pct) || slb_pct < 0) {
+      log_msg("---- Error: 'REQUIRED Stable living benthos' (>= 0) must be provided. ----")
+      showNotification("Error: Enter 'REQUIRED Stable living benthos' cover (>= 0) before simulating.",
                        type = "error")
       return(NULL)
     }
@@ -6105,7 +6161,7 @@ output$restoration_mix_inputs <- renderUI({
     )
     live_sp <- baseline_species_list()  # currently-rendered species only
     for (s in all_sp) {
-      # CCA is grown in Phase 0; OLB is reserved space. Neither is grown as a
+      # CCA is grown in Phase 0; SLB is reserved space. Neither is grown as a
       # coral here.
       if (str_detect(s, "algae") || is_reserved_taxon(s)) next
       # Skip species no longer present in the (live) baseline list: a removed
@@ -6183,7 +6239,7 @@ output$restoration_mix_inputs <- renderUI({
       bleaching_frequency = bleaching_frequency,
       target_cover_df = target_cover_df,
       extra_years_df = extra_years_df,
-      olb_pct = olb_pct,
+      slb_pct = slb_pct,
       progress_cb = progress_say
     )
     res
@@ -6328,26 +6384,28 @@ output$restoration_mix_inputs <- renderUI({
          year = .safe_num(input$sim_duration))
   })
 
-  # Baseline: static, from baseline_metrics (Year-0).
+  # Baseline: Year-0 values from the ACTIVE timeline source (live "Current" or a
+  # selected saved scenario), via rt_baseline_current().
   output$rt_baseline_cover <- renderValueBox({
-    valueBox(paste0(round(baseline_metrics()$cover, 1), " %"),
+    valueBox(paste0(round(rt_baseline_current()$cover, 1), " %"),
       div(class = "bordered-text", "Coral cover"),
       icon = icon("percent"), color = "green")
   })
   output$rt_baseline_budget <- renderValueBox({
-    valueBox(paste0(round(baseline_metrics()$budget, 2), " kg/m²/yr"),
+    valueBox(paste0(round(rt_baseline_current()$budget, 2), " kg/m²/yr"),
       div(class = "bordered-text", "Carbonate budget"),
       icon = icon("balance-scale"), color = "blue")
   })
   output$rt_baseline_rap <- renderValueBox({
-    valueBox(paste0(round(baseline_metrics()$rap, 2), " mm/yr"),
+    b_rap <- rt_baseline_current()$rap
+    valueBox(paste0(round(b_rap, 2), " mm/yr"),
       div(class = "bordered-text",
         HTML(paste0("Reef accretion potential<br/>",
           "(this reef is ",
           "<span style='color:", # color determined by conditional below
-          if (baseline_metrics()$rap >= 0.5) "forestgreen" else if (baseline_metrics()$rap <= -0.5) "lightcoral" else "orange",
+          if (b_rap >= 0.5) "forestgreen" else if (b_rap <= -0.5) "lightcoral" else "orange",
           ";'>",
-          if (baseline_metrics()$rap >= 0.5) "growing" else if (baseline_metrics()$rap <= -0.5) "eroding" else "in stasis",
+          if (b_rap >= 0.5) "growing" else if (b_rap <= -0.5) "eroding" else "in stasis",
           "</span>)"
           )
         )
@@ -6355,7 +6413,7 @@ output$restoration_mix_inputs <- renderUI({
       icon = icon("chart-line"), color = "aqua")
   })
   output$rt_baseline_title <- renderText({
-    cvr <- baseline_metrics()$cover
+    cvr <- rt_baseline_current()$cover
     if (!is.null(cvr)) "Baseline" else ""
   })
 
@@ -7219,7 +7277,7 @@ output$restoration_mix_inputs <- renderUI({
       cost = scalar1(cost),
       elev_gain_10yr = scalar1(elev_gain_10yr),
       saved = as.character(Sys.time()),
-      olb_pct = .safe_num(input$base_REQUIRED_Other_living_benthos),
+      slb_pct = .safe_num(input$base_REQUIRED_Stable_living_benthos),
       yearly_rap        = yearly_rap,
       yearly_counts     = yearly_counts,
       yearly_cover      = yearly_cover,
@@ -8548,9 +8606,9 @@ output$restoration_mix_inputs <- renderUI({
 
     # Three side-by-side x-axis domains with a small gutter between them.
     gut <- 0.08
-    dom1 <- c(0,                 1/3 - gut/2)
-    dom2 <- c(1/3 + gut/2,       2/3 - gut/2)
-    dom3 <- c(2/3 + gut/2,       1)
+    dom1 <- c(0,                 1 / 3 - gut / 2)
+    dom2 <- c(1 / 3 + gut / 2,   2 / 3 - gut / 2)
+    dom3 <- c(2 / 3 + gut / 2,   1)
 
     # ---- Shared-zero alignment for the Cost + ROI panels ----
     # Cost is always >= 0; ROI can be negative. To put y=0 at the same pixel in
@@ -8656,11 +8714,12 @@ output$restoration_mix_inputs <- renderUI({
     d    <- sc_selected()
     shiny::validate(shiny::need(length(sel) == 1, "Select a scenario row in the table above."))
 
-    # The DT is ordered ascending by scenario; map the selected display row to
-    # its scenario name via the same ordering used to build the table.
-    scen_order <- sort(unique(d$scenario))
-    shiny::validate(shiny::need(sel <= length(scen_order), "Selection out of range."))
-    scen_name <- scen_order[sel]
+    # `sc_compare_dt_rows_selected` is the row index into the data frame the DT
+    # was built from (sc_selected()'s native order), NOT the display-sorted
+    # position. Index the SAME order the table was constructed in. The table's
+    # Scenario column is d$scenario, so d$scenario[sel] is the selected row.
+    shiny::validate(shiny::need(sel <= nrow(d), "Selection out of range."))
+    scen_name <- d$scenario[sel]
 
     obj <- full[[scen_name]]
     shiny::validate(shiny::need(
@@ -8675,6 +8734,8 @@ output$restoration_mix_inputs <- renderUI({
 
     rows <- list()
     for (sp_nm in sp_names) {
+      # Skip CCA; its "colony counts" are inflated and not comparable to the other species.
+      if (identical(sp_nm, "Crustose coralline algae")) next
       p <- yc[[sp_nm]]
       bl <- as.numeric(p$baseline$mean)
       op <- as.numeric(p$outplant$mean)
@@ -8694,6 +8755,9 @@ output$restoration_mix_inputs <- renderUI({
     }
     shiny::validate(shiny::need(length(rows) > 0, "No nonzero populations to plot."))
     dfp <- do.call(rbind, rows)
+    # Force both pop levels so the linetype scale always has a stable 2-level
+    # mapping even when a species has only Baseline or only Outplant present.
+    dfp$pop <- factor(dfp$pop, levels = c("Baseline", "Outplant"))
     dfp$grp <- paste(dfp$species, dfp$pop, sep = " | ")
     max_yr <- max(dfp$Year)
 
@@ -8702,15 +8766,19 @@ output$restoration_mix_inputs <- renderUI({
     grid_col <- if (dark) "#5a6472" else "#d9d9d9"
     paper_bg <- if (dark) "#232a33" else "white"
 
+    # Linetype legend ON (shows Baseline solid / Outplant long-dash); color
+    # legend OFF (species colors are visible per line and would crowd the key).
+    # Let ggplotly render the native legend so the dash mapping is authoritative.
     p <- ggplot(dfp, aes(x = Year, y = count, group = grp,
                          color = species, linetype = pop,
                          text = paste0(species, " (", pop, ")",
                                        "<br>Year ", Year,
                                        "<br>Colonies: ", round(count)))) +
-      geom_line(linewidth = 1.1) +
+      geom_line(linewidth = 1.0) +
       scale_color_manual(values = cols, guide = "none") +
-      scale_linetype_manual(values = c("Baseline" = "solid", "Outplant" = "longdash"),
-                            guide = "none") +
+      scale_linetype_manual(name = "Population",
+                            values = c("Baseline" = "solid", "Outplant" = "longdash"),
+                            drop = FALSE) +
       scale_x_continuous(limits = c(0, max_yr + 1), breaks = seq(0, max_yr, if (max_yr < 15) 1 else if (max_yr < 25) 2 else 5)) +
       labs(x = "Year", y = "Colonies") +
       sc_theme()[[1]]
@@ -8719,34 +8787,65 @@ output$restoration_mix_inputs <- renderUI({
       plotly::layout(
         paper_bgcolor = paper_bg, plot_bgcolor = paper_bg,
         font = list(color = font_col),
-        xaxis = list(color = font_col, gridcolor = grid_col),
-        yaxis = list(color = font_col, gridcolor = grid_col)
+        xaxis = list(color = font_col, gridcolor = grid_col,
+                       range = c(min(dfp$Year), max(dfp$Year))),
+        yaxis = list(color = font_col, gridcolor = grid_col),
+        showlegend = TRUE,
+        title = list(
+          text = paste0("Population over Time: Scenario ", scen_name),
+          x = 0.5, xanchor = "center",
+          y = 1.05, yanchor = "bottom"
+        ),
+        margin = list(t = 60),
+        legend = list(font = list(color = font_col))
       )
+    gp
+  })
 
-    # Custom legend via off-canvas swatch traces: black solid "Baseline", black
-    # dashed "Outplant", then one solid colored line per species present.
-    off_x <- c(-1e6, -1e6 + 1)
-    swatch <- function(g, name, color, dash = "solid") {
-      plotly::add_trace(g, x = off_x, y = c(0, 0), type = "scatter", mode = "lines",
-        line = list(color = color, dash = dash, width = 2),
-        name = name, showlegend = TRUE, inherit = FALSE, hoverinfo = "skip")
+  # Pinned species color legend for the Population Timeline. Mirrors the pie
+  # grid's external legend (sc_pie_legend_ui): one swatch per species that has a
+  # nonzero population in the selected scenario, colored from the shared
+  # per-species color map. Returns NULL (hiding the panel) when no scenario is
+  # selected or no populations are present.
+  output$sc_pop_legend_ui <- renderUI({
+    full <- sc_selected_full()
+    sel  <- input$sc_compare_dt_rows_selected
+    d    <- sc_selected()
+    if (length(sel) != 1 || nrow(d) == 0 || sel > nrow(d)) return(NULL)
+
+    scen_name <- d$scenario[sel]
+    obj <- full[[scen_name]]
+    if (is.null(obj) || is.null(obj$yearly_counts) || length(obj$yearly_counts) == 0) {
+      return(NULL)
     }
-    gp <- swatch(gp, "Baseline", "black", "solid")
-    gp <- swatch(gp, "Outplant", "black", "dash")
-    present_sp <- sort(unique(dfp$species))
-    for (sp_nm in present_sp) {
-      gp <- swatch(gp, sp_nm, unname(cols[sp_nm]), "solid")
-    }
-    gp |> plotly::layout(
-      showlegend = TRUE,
-      title = list(
-        text = paste0("Population over Time: Scenario ", scen_name),
-        x = 0.5, xanchor = "center",
-        y = 1.05, yanchor = "bottom"
-      ),
-      margin = list(t = 60),
-      legend = list(font = list(color = font_col)),
-      xaxis = list(range = c(min(dfp$Year), max(dfp$Year)))
+
+    yc <- obj$yearly_counts
+    # Species with any nonzero colony count (baseline OR outplant) across years.
+    present_species <- sort(names(yc)[vapply(names(yc), function(sp_nm) {
+      p  <- yc[[sp_nm]]
+      bl <- suppressWarnings(as.numeric(p$baseline$mean))
+      op <- suppressWarnings(as.numeric(p$outplant$mean))
+      any(bl > 0, na.rm = TRUE) || any(op > 0, na.rm = TRUE)
+    }, logical(1))])
+    if (length(present_species) == 0) return(NULL)
+
+    sp_cols <- resolve_species_colors(present_species)
+
+    dark <- isTRUE(input$dark_mode)
+    txt_col <- if (dark) "#e6e6e6" else "#333333"
+    tagList(
+      tags$div(style = paste0("font-weight:bold; font-size:18px; margin-bottom:4px; color:", txt_col, ";"),
+               "Species"),
+      lapply(present_species, function(sp_nm) {
+        if (sp_nm == "Crustose coralline algae") return(NULL)  # skip CCA
+        tags$div(style = "display:flex; align-items:center; gap:6px; margin-bottom:2px;",
+          tags$span(style = paste0(
+            "display:inline-block; width:14px; height:14px; border:1px solid #888;",
+            "border-radius:2px; background:", unname(sp_cols[sp_nm]), ";")),
+          tags$span(style = paste0("font-size:16px; font-style:italic; color:", txt_col, ";"),
+                    sp_nm)
+        )
+      })
     )
   })
 
@@ -8785,7 +8884,7 @@ output$restoration_mix_inputs <- renderUI({
                          text = paste0(scenario,
                                        "<br>Year ", Year,
                                        "<br>Simpson: ", round(value, 3)))) +
-      geom_line(linewidth = 1.1) +
+      geom_line(linewidth = 1.0) +
       scale_color_manual(values = cols, guide = "none") +
       scale_x_continuous(limits = c(0, max_yr + 1), breaks = seq(0, max_yr, if (max_yr < 15) 1 else if (max_yr < 25) 2 else 5)) +
       labs(x = "Year", y = "Simpson diversity (1 - D)") +

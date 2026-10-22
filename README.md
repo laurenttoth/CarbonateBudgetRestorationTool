@@ -2,7 +2,7 @@
 
 ## <https://cjenkins-usgs.shinyapps.io/carbonate-budget-restoration-tool/>
 
-This repository contains a Shiny app and carbonate-budget data for sites in the Florida Reef Tract. It is designed to aid reef restoration practitioners in identifying ideal sites, species balances, and outplant strategies to achieve restoration goals.
+This repository contains a Shiny app and carbonate-budget data for reef sites in the Florida Reef Tract. It is designed to aid reef restoration practitioners in identifying ideal sites, species balances, and outplant strategies to achieve restoration goals.
 
 The Reef Persistence Tool was adapted by Connor M. Jenkins at the U.S. Geological Survey St. Petersburg Coastal and Marine Science Center from Alice Webb's original Reef Persistence Tool. Adaptation conceptualized and guided by Dr. Lauren T. Toth (USGS) and Dr. John Morris (NOAA).
 
@@ -22,21 +22,21 @@ By default, sites are symbolized according to their reef accretion potential (RA
 
 Aspects of the map display can be manipulated with the collapsible `Map Controls` section on the right side of the page:  
 
-- Use the `Target Percent-Cover Increase` slider to simulate a hard-coral percent-cover increase of the given amount at the NCRMP sites. Halo symbology will be added around the site points denoting their `Restored Reef Status` (i.e., the hypothetical post-restoration reef state)
+- Use the `Target Percent-Cover Increase` slider to simulate a hard-coral percent-cover increase of the given amount at the NCRMP sites. Halo symbology will be added around the site points denoting their `Restored Reef Status` (i.e., the hypothetical post-restoration reef state).
 
 - Use the `Filter by` group to filter the data points by habitat, survey year, bioerosion, and coral cover.
 
   - Use the `Habitat` dropdown to select which habitats to display.
 
-  - Use the `Survey year`, `Gross bioerosion`, and `Current coral cover` double-ended sliders to restrict the range of their respective values. Sites whose associated value is outside of the specified range will not be drawn on the map. `Survey year` includes all available years; `Gross bioerosion` and `Current coral cover` have been split into five natural-breaks bins.
+  - Use the `Survey year`, `Gross bioerosion`, and `Current coral cover` double-ended sliders to restrict the range of their respective values. Sites whose associated value is outside of the specified range will not be drawn on the map. Click and drag a slider handle to change its value. The value of the last-clicked slider handle can be adjusted using the arrow keys. Click and drag a slider bar to move the entire range. The bar responds to arrow keys in the same way as the handles.
 
 - Use the `Symbolize by` group to symbolize the site points and uploaded reef points by reef accretion potential, reef state (erosion, stasis, or growth) or gross bioerosion.
 
-- Use the `Show named reefs` checkbox to show/hide named reef sites. When enabled, reef-site points and polygons will be displayed and labeled according to the sites' names. There are hundreds of named sites, so they are only displayed on closer zoom levels for legibility when enabled. Site point locations were provided by the Florida Keys National Marine Sanctuary (FKNMS). Polygons representing additional named reef sites were retrieved from Florida Fish & Wildlife Conservation Commission (FWC) mooring buoy data. These polygons do not necessarily delineate the geography of the reef sites (though the locations are accurate).
+- Use the `Show named reefs` checkbox to show/hide named reef sites. When enabled, reef-site points will be displayed and labeled according to the sites' names. There are hundreds of named sites, so they are only displayed on closer zoom levels for legibility when enabled. Named reef locations were provided by the Florida Keys National Marine Sanctuary (FKNMS) and Florida Fish & Wildlife Conservation Commission (FWC).
 
 - Use the `Point size` +/- control to adjust the size of the points.
 
-If baseline cover data has been uploaded in the `Outplanting Scenarios` tab (see next section), the site(s) will be added to the map. The uploaded site points are 50% larger than the NCRMP site points. The site selected in the `Outplanting Scenarios` tab is 25% larger than the rest of the uploaded site points. If applicable, the selected uploaded site will be symbolized with a `Restored Reef Status` halo according to the current outplanting scenario.
+If baseline cover data has been uploaded in the `Outplanting Scenarios` tab (see next section), the site(s) will be added to the map. The uploaded site points are 50% larger than the NCRMP site points. If a site is selected in the `Outplanting Scenarios` tab, its point will be 25% larger than the rest of the uploaded site points. If applicable, the selected uploaded site will be symbolized with a `Restored Reef Status` halo according to the current outplanting scenario.
 
 ### Management Interventions
 
@@ -70,9 +70,9 @@ Use this tab to simulate a restoration effort at a reef site. Follow these steps
 
       - **(i) Single-year (default):** Assumes a single outplanting effort at Year 0.
 
-      - **(ii) Multi-year:** Allows for multiple outplanting efforts with unique cost, count, and diameter prarameters during the simulation. To use this submode, enter a comma-delineated list of extra years in the `Additional outplanting years` input box alongside the grid headers. If an `Outplants` count is provided for a species in the `Restoration Mix`, that species' record will turn into a dropdown containing additional input rows for the extra outplanting years. Click the chevron next to the species' `Baseline cover` cell to expand and collapse the record.  
+      - **(ii) Multi-year:** Allows for multiple outplanting efforts with unique cost, count, and diameter prarameters during the simulation. To use this submode, enter a comma-delineated list of extra years in the `Additional outplanting years` input box alongside the grid headers. Species records will turn into dropdowns containing additional input rows for the extra outplanting years. Click the chevron next to a species' `Baseline cover` cell to expand and collapse the record, or use the `Expand/collapse all` button.  
 
-        - **Note:** this submode **does not work** for species with a user-input `Target cover` cell. The only way to calculate the number of outplants required to reach a target cover percentage is to assume a single outplanting effort.
+        - **Note:** this submode **does not work** for species with a user-input `Target cover` cell. The only way to calculate the number of outplants required to reach a target cover percentage is to assume a single outplanting effort. If a species receives a `Target cover` input, its multi-year dropdown be turned off.
 
     Use the `Reset targets` button to clear all values in the `Restoration Mix` except the `Baseline cover`.
 
@@ -92,17 +92,17 @@ Use this tab to simulate a restoration effort at a reef site. Follow these steps
 
     A half-centimeter gap is included between each fragment in the cluster.
 
-4. Define the target-achievement year, and the duration of the simulation:
+4. Define the simulation's temporal parameters:
 
-   - **`Restoration horizon` :** The number of years post-restoration by when the target percent-cover should be achieved. Cannot exceed the `Simulation duration`.
+   - **`Restoration horizon` :** The number of years post-restoration by when the target percent-cover should be achieved. Allows for natural coral growth to contribute to the target percentage. Cannot exceed the `Simulation duration`.
 
-   - **`Simulation duration` :** The number of years post-restoration that the simulation should last.
+   - **`Simulation duration` :** The number of years to simulate after the restoration effort.
 
 5. Account for coral bleaching mortality and growth stress by manipulating variables in the `Bleaching Scenario` box:
 
-   - **`Degree-Heating Weeks` :** The cumulative heat stress expected during each bleaching event, in degree-heating weeks.
+   - **`Intensity (degree-heating weeks)` :** The cumulative heat stress expected during each bleaching event, in degree-heating weeks.
 
-   - **`Events / 5 years` :** The number of bleaching events expected per five years.
+   - **`Frequency (events / 5 years)` :** The number of bleaching events expected per five-year period.
 
 6. Run the simulation by clicking the `Simulate` button. Optionally, enable `Reactive simulation` to automatically run the simulation whenever any input value is changed.
 
@@ -114,7 +114,7 @@ Use this tab to simulate a restoration effort at a reef site. Follow these steps
 
     Save the timeline as a .png file by selecting the camera icon on the far left of the control banner which appears when hovering over the graph area.
 
-8. Optionally, save the result of the constructed scenario. Enter the name of the project and scenario in the `Project name` and `Scenario name` inputs. Click `Save result` to download the scenario.  
+8. Optionally, save the result of the constructed scenario. Enter the name of the project and scenario in the `Project name` and `Scenario name` inputs. Click `Save result` to download the scenario as a `.json` file.  
 
     A suggested project- and scenario-name combination is automatically constructed using the input values, according to the following convention:  
 
@@ -132,7 +132,7 @@ Use this tab to simulate a restoration effort at a reef site. Follow these steps
 
     Existing scenarios' filenames may be edited freely.
 
-    Toggle between saved scenarios' projection timelines by uploading the .json file(s) in the `Projected Reef Accretion Potential` timeline box and selecting one of the uploaded scenarios from the adjacent dropdown. Multiple scenarios can be uploaded simultaneously. The scenarios can also be uploaded in the `Scenario Comparison` tab to explore and compare their outcome metrics.
+    Toggle between saved scenarios' projection timelines by uploading the `.json` file(s) in the `Projected Reef Accretion Potential` timeline box and selecting an uploaded scenario from the adjacent dropdown. Multiple scenarios can be uploaded simultaneously. The scenarios can also be uploaded in the `Scenario Comparison` tab to explore and compare their outcome metrics.
 
 #### Scenario Comparison
 
@@ -144,13 +144,13 @@ If the original color palette for the scenarios is difficult to discern, use the
 
 A summary table is displayed to the right of the Scenario Selection box. Use the `Download report` button to download this table as a `.csv` file.
 
-Use the summary table to filter the scenarios according to their values by using the filter boxes beneath each column's name. For a numeric field, click in the filter box to display a double-ended slider which can be used to restric the field's range. Multuple filters will be honored. When a scenario is filtered out of the table, it is also disabled in the "Scenarios" checklist. Re-enable the scenario in the checklist to add it back to the table and comparison charts.
+Use the summary table to filter the scenarios according to their values by using the filter boxes beneath each column's name. For a numeric field, click in the filter box to display a double-ended slider which can be used to restric the field's range. Filters applied to multiple fields will be honored. When a scenario is filtered out of the table, it is also disabled in the "Scenarios" checklist. Re-enable the scenario in the checklist to add it back to the table and comparison charts.
 
 This tab contains several visualizations in separate, collapsible boxes. Use the `-` button on the right side of the box header to collapse a box, and the `+` button to expand it. Each visualization can be saved as a `.png` file by selecting the camera icon on the far left of the control banner which appears when hovering over the graph area.
 
 - `Total Metrics` : Per-scenario project cost, return on investment, and restored reef accretion potential.
 
-- `Population Timeline` : A per-species colony-count timeline for a selected scenario. Baseline and outplanted populations are tracked separately. **Select a scenario row in the `Comparison Table` to be represented in this timeline.**
+- `Population Timeline` : A per-species colony-count timeline for a selected scenario. Baseline and outplanted populations are tracked separately. **Select a scenario row in the `Comparison Table` to represent it in this timeline.**
 
 - `Diversity Timline` : Per-scenario Simpson diversity index over time.
 
