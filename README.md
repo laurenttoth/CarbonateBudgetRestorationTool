@@ -52,7 +52,7 @@ Use this tab to simulate a restoration effort at a reef site. Follow these steps
 
     **(a) File upload:** In the Restoration Scenario box, use the `↓ Template` button to download a baseline cover template Excel workbook to aid in data entry. See the `README` sheet of this workbook for more information.
 
-    - For an example of a complete data file, see `Baseline_Cover_EXAMPLE.xlsx`, included in the `www` folder of the repository. Automatically upload this example data by clicking the `↑ Example` button.
+    - For an example of a complete data file, see `Baseline_Cover_EXAMPLE.xlsx`, included in the `www` folder of the repository. Upload this example data automatically by clicking the `↑ Example` button.
 
     - **IMPORTANT (local run only): Do not edit the `*_TEMPLATE.xlsx` files in the `www` folder.** These are the master copies. Always use the `↓ Template` button to retrieve a fresh template.
 
@@ -150,7 +150,7 @@ This tab contains several visualizations in separate, collapsible boxes. Use the
 
 - `Total Metrics` : Per-scenario project cost, return on investment, and restored reef accretion potential.
 
-- `Population Timeline` : A per-species colony-count timeline for a selected scenario. Baseline and outplanted populations are tracked separately. **Select a scenario row in the `Comparison Table` to represent it in this timeline.**
+- `Population Timeline` : A per-species colony-count timeline for a selected scenario. Baseline and outplanted populations are tracked separately, and displayed in solid and dashed lines, respectively. **Select a scenario row in the `Comparison Table` to represent it in this timeline.** A population group's display can be toggled by clicking its entry in the "Population" legend.
 
 - `Diversity Timline` : Per-scenario Simpson diversity index over time.
 
@@ -234,7 +234,7 @@ source("path/to/launch_app_quiet.R")
 
 ## Artificial Intelligence Disclosure
 
-Claude Opus 4.8 was employed in July - October 2026 to convert the original Shiny bootstrapPage logic to dashboardPage logic, and to assist in organizing the app layout and connecting widgets to their intended functions. All code was reviewed, tested, and validated by the authors to ensure correctness and reproducibility. Any use of trade, firm, or product names is for descriptive purposes only and does not imply endorsement by the U.S. Government.
+Anthropic Claude Opus 4.8 was employed in July - October 2026 to convert the original Shiny bootstrapPage logic to dashboardPage logic, and to assist in organizing the app layout and connecting widgets to their intended functions. All code was reviewed, tested, and validated by the authors to ensure correctness and reproducibility. Any use of trade, firm, or product names is for descriptive purposes only and does not imply endorsement by the U.S. Government.
 
 ## Recommended Citation
 

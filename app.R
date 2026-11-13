@@ -606,7 +606,7 @@ get_dhw_intrvl <- function(s, subregion) {
   sp_dhw_lower <- if (sp_dhw_lower == 0) 0 else sp_dhw_lower
   sp_dhw_upper <- if (sp_dhw_upper == 0) 0 else sp_dhw_upper
 
-  c(sp_dhw_lower, sp_dhw_slope, sp_dhw_upper) # Flip all negative slopes to positive for later handling.
+  c(sp_dhw_lower, sp_dhw_slope, sp_dhw_upper)
 }
 
 # Post-bleaching production-loss vector:
@@ -2101,8 +2101,6 @@ compute_parrotfish_erosion <- function(rows, rate_df) {
   list(total = total, unobserved = unobserved)
 }
 
-# Filter parplor description end.
-
 # Filter choices for the Home-tab map controls ----
 year_choices <- sort(unique(df$YEAR))
 habitat_choices <- sort(unique(df$HABITAT_TYPE))
@@ -2349,14 +2347,19 @@ sidebar <- dashboardSidebar(
       menuSubItem("Restoration Monitoring", tabName = "monitoring", icon = icon("chart-column")),
       menuSubItem("Calcifier Data", tabName = "calcifier", icon = icon("table"))
     ),
-    menuItem("About this App", tabName = "about", icon = icon("circle-info"))
+    menuItem("About this App", tabName = "about", icon = icon("circle-info")),
+    tags$hr(),
+    tags$pre(
+      style = "font-size: 12px; white-space:pre-wrap; color: white; background-color:#222d32; word-break: break-word;",
+      HTML("<b>DISCLAIMER:</b> This software is preliminary or provisional and is subject to revision. It is being provided to meet the need for timely best science. The software has not received final approval by the U.S. Geological Survey (USGS). No warranty, expressed or implied, is made by the USGS or the U.S. Government as to the functionality of the software and related material nor shall the fact of release constitute any such warranty. The software is provided on the condition that neither the USGS nor the U.S. Government shall be held liable for any damages resulting from the authorized or unauthorized use of the software.")
+    )
   )
 )
 
 ## Body ----
 body <- dashboardBody(
   useShinyjs(),
-  tags$script(HTML("$('body').addClass('fixed');")), # Keep lock header and sidebar in-place when scrolling
+  tags$script(HTML("$('body').addClass('fixed');")), # Lock header and sidebar in-place when scrolling
   tags$head(
     includeHTML(here("gtag.html")),
     includeCSS(here("styles.css")),
@@ -2375,8 +2378,8 @@ body <- dashboardBody(
       }
       /* Map Controls floating panel */
       .map-controls-panel {
-        position: absolute; top: 115px; right: 40px; z-index: 1000;
-        width: 280px; background: rgba(255,255,255,0.92);
+        position: absolute; top: 130px; right: 40px; z-index: 1000;
+        width: 500px; background: rgba(255,255,255,0.92);
         border-radius: 8px; box-shadow: 0 1px 6px rgba(0,0,0,0.3);
       }
       .map-controls-header {
@@ -2522,7 +2525,7 @@ body <- dashboardBody(
       }
       .log-panel-body { padding: 8px 12px; overflow-y: auto; flex: 1 1 auto; }
       .log-toggle-tab {
-        position: fixed; top: 115px; right: 0; z-index: 1201;
+        position: fixed; top: 130px; right: 0; z-index: 1201;
         background: #3c8dbc; color: white; cursor: pointer;
         padding: 8px 6px; border-radius: 6px 0 0 6px; writing-mode: vertical-rl;
         font-weight: bold; box-shadow: -1px 1px 4px rgba(0,0,0,0.3);
@@ -2882,7 +2885,6 @@ body <- dashboardBody(
       setInterval(rptApplyTips, 1500);
     "))
   ),
-
   tabItems(
     # Home Tab (Reef Site Map) ----
     tabItem(
@@ -2893,11 +2895,11 @@ body <- dashboardBody(
         # Right-aligned data caption overlaid on the top-right corner of the map
         tags$div(
           style = "position: absolute; top: 60px; right: 10px;
-          z-index: 1000; display: flex; gap: 8px;",
+          z-index: 900; display: flex; gap: 8px;",
           tags$li(
             class = "dropdown",
-            tags$span(
-              style = "color: white; line-height: 20px; margin-right: 15px; font-size: 18px;
+            tags$div(
+              style = "color: white; line-height: 20px; margin-right: 15px; font-size: 18px; background-color: rgba(0,0,0,0.5); padding: 3px 5px; border-radius: 6px; 
                        text-shadow: -1px -1px 0 black, 1px -1px 0 black,
                                     -1px 1px 0 black, 1px 1px 0 black;
                                     ",
@@ -2908,7 +2910,7 @@ body <- dashboardBody(
           )
         ),
 
-        # Map Controls: vertically-collapsible box below the logos
+        # Map Controls: scrollable, vertically-collapsible box below the logos
         tags$div(
           class = "map-controls-panel",
           tags$div(
@@ -2920,88 +2922,94 @@ body <- dashboardBody(
           tags$div(
             id = "map_controls_body",
             class = "map-controls-body",
+            style = "display: block; padding: 8px; max-height: 500px; overflow-y: auto; z-index: 900;",
+            column(
+              width = 7,
+              # Numeric range sliders:
+              # Target Percent-Cover Increase slider
+              sliderInput("target_cover_increase", tags$strong("Target Percent-Cover Increase"),
+                min = 0, max = 30, value = 0, step = 1, post = "%", width = "100%"
+              ),
+              # Year range (every year an explicit tick)
+              sliderInput("filter_year_range", tags$strong("Survey year"),
+                min = year_min, max = year_max,
+                value = c(year_min, year_max), step = 2, sep = "",
+                ticks = TRUE, width = "100%"
+              ),
 
-            # Target Percent-Cover Increase slider
-            sliderInput("target_cover_increase", tags$strong("Target Percent-Cover Increase"),
-              min = 0, max = 30, value = 0, step = 1, post = "%", width = "100%"
-            ),
+              # Gross bioerosion range (custom breaks as ticks)
+              # sliderTextInput("filter_gross_range", tags$strong("Gross bioerosion (kg CaCO₃/m²/yr)"),
+              #   choices = gross_breaks,
+              #   selected = c(gross_breaks[1], gross_breaks[length(gross_breaks)]),
+              #   grid = TRUE, width = "100%"
+              # ),
+              sliderInput("filter_gross_range", tags$strong("Gross bioerosion (kg CaCO₃/m²/yr)"),
+                min = 0, max = gross_max,
+                value = c(0, gross_max), step = 0.1, sep = "",
+                ticks = TRUE, width = "100%"
+              ),
 
-            # Filter group: Habitat dropdown + numeric range sliders
-            tags$div(
-              style = "display:flex; gap:8px; align-items:center;",
-              tags$strong("Filter by:"),
-              shinyWidgets::dropdownButton(
-                inputId = "filter_habitat_dd",
-                label = "Habitat",
-                circle = FALSE, width = "100%", status = "default",
-                checkboxGroupInput("filter_habitat", NULL,
-                  choices = habitat_choices, selected = habitat_choices
-                )
+              # Current coral cover range (custom breaks as ticks)
+              # sliderTextInput("filter_cover_range", tags$strong("Current coral cover (%)"),
+              #   choices = cover_breaks,
+              #   selected = c(cover_breaks[1], cover_breaks[length(cover_breaks)]),
+              #   grid = TRUE, width = "100%"
+              # ),
+
+              sliderInput("filter_cover_range", tags$strong("Current coral cover (%)"),
+                min = 0, max = cover_max,
+                value = c(0, cover_max), step = 1, sep = "",
+                ticks = TRUE, width = "100%", round = TRUE
               )
             ),
 
-            # Year range (every year an explicit tick)
-            sliderInput("filter_year_range", tags$strong("Survey year"),
-              min = year_min, max = year_max,
-              value = c(year_min, year_max), step = 2, sep = "",
-              ticks = TRUE, width = "100%"
-            ),
-
-            # Gross bioerosion range (custom breaks as ticks)
-            # sliderTextInput("filter_gross_range", tags$strong("Gross bioerosion (kg CaCO₃/m²/yr)"),
-            #   choices = gross_breaks,
-            #   selected = c(gross_breaks[1], gross_breaks[length(gross_breaks)]),
-            #   grid = TRUE, width = "100%"
-            # ),
-            sliderInput("filter_gross_range", tags$strong("Gross bioerosion (kg CaCO₃/m²/yr)"),
-              min = 0, max = gross_max,
-              value = c(0, gross_max), step = 0.1, sep = "",
-              ticks = TRUE, width = "100%"
-            ),
-
-            # Current coral cover range (custom breaks as ticks)
-            # sliderTextInput("filter_cover_range", tags$strong("Current coral cover (%)"),
-            #   choices = cover_breaks,
-            #   selected = c(cover_breaks[1], cover_breaks[length(cover_breaks)]),
-            #   grid = TRUE, width = "100%"
-            # ),
-
-            sliderInput("filter_cover_range", tags$strong("Current coral cover (%)"),
-              min = 0, max = cover_max,
-              value = c(0, cover_max), step = 1, sep = "",
-              ticks = TRUE, width = "100%", round = TRUE
-            ),
-
-            tags$hr(),
-
-            # Symbolize by: exclusive radio buttons
-            radioButtons("symbolize_by", tags$strong("Symbolize by:"),
-              choices = c(
-                "Reef Accretion Potential (RAP)" = "rap",
-                "Reef State"                     = "current_state",
-                "Gross Bioerosion"               = "grossE_G"
+            column(
+              width = 5,
+              # Filter habitat dropdown
+              tags$div(
+                style = "display:flex; gap:8px; align-items:center;",
+                tags$strong("Filter habitats:"),
+                shinyWidgets::dropdownButton(
+                  inputId = "filter_habitat_dd",
+                  label = "Select",
+                  circle = FALSE, width = "100%", status = "default",
+                  checkboxGroupInput("filter_habitat", NULL,
+                    choices = habitat_choices, selected = habitat_choices
+                  )
+                )
               ),
-              selected = "rap"
-            ),
 
-            tags$hr(),
+              tags$hr(),
 
-            # Named-reef labels toggle
-            checkboxInput("show_named_reefs", tags$strong("Show named reefs"), value = FALSE),
+              # "Symbolize by": exclusive radio buttons
+              radioButtons("symbolize_by", tags$strong("Symbolize by:"),
+                choices = c(
+                  "Reef Accretion Potential (RAP)" = "rap",
+                  "Reef State"                     = "current_state",
+                  "Gross Bioerosion"               = "grossE_G"
+                ),
+                selected = "rap"
+              ),
 
-            tags$hr(),
+              tags$hr(),
 
-            # Point-size stepper
-            tags$div(
-              class = "point-size-label",
-              style = "font-size: 13px; margin-bottom: 4px; color: #333;",
-              tags$strong("Point size")
-            ),
-            tags$div(
-              style = "display: flex; align-items: center; gap: 8px;",
-              actionButton("point_size_down", "\u2212", class = "btn-sm"),
-              textOutput("point_size_label", inline = TRUE),
-              actionButton("point_size_up", "+", class = "btn-sm")
+              # Named-reef labels toggle
+              checkboxInput("show_named_reefs", tags$strong("Show named reefs"), value = FALSE),
+
+              tags$hr(),
+
+              # Point-size stepper
+              tags$div(
+                class = "point-size-label",
+                style = "font-size: 13px; margin-bottom: 4px; color: #333;",
+                tags$strong("Point size")
+              ),
+              tags$div(
+                style = "display: flex; align-items: center; gap: 8px;",
+                actionButton("point_size_down", "\u2212", class = "btn-sm"),
+                textOutput("point_size_label", inline = TRUE),
+                actionButton("point_size_up", "+", class = "btn-sm")
+              )
             )
           )
         )
@@ -3662,17 +3670,17 @@ body <- dashboardBody(
             tags$h4(tags$strong("Sources")),
             "Chronic coral mortality rates: Browne et al. (2026)", tags$br(),
             "Species-specific calcification rates: Courtney et al. (2024)", tags$br(),
-            "Degree-heating-week driven bleaching mortality slopes: Webb et al. unpublished (??)", tags$br(),
+            "Degree-heating-week driven bleaching mortality slopes: Webb et al. unpublished (XX)", tags$br(),
             "Generalized Caribbean microbioerosion rate: Perry and Lange (2019)", tags$br(),
             "Sea-level rise projections: Sea Level Rise and Coastal Flood Hazard Scenarios and Tools Interagency Task Force (2022)", tags$br(),
             tags$br(),
-            "Average colony diameter: ??", tags$br(),
+            "Average colony diameter: XX", tags$br(),
             "Outplant mortality rates: MOTE Data [CITATION]", tags$br(),
-            "Assemblage-based reef porosity: ??", tags$br(),
+            "Assemblage-based reef porosity: XX", tags$br(),
             "2014-2024 carbonate budget surveys: NCRMP Survey Data [CITATION]", tags$br(),
-            "Regional bioerosion rates: ??", tags$br(),
-            "Species-specific bioerosion rates: ??", tags$br(),
-            "Species-specific planar growth rates: ??", tags$br(),
+            "Regional bioerosion rates: XX", tags$br(),
+            "Species-specific bioerosion rates: XX", tags$br(),
+            "Species-specific planar growth rates: XX", tags$br(),
             tags$br(),
             tags$br(),
             tags$h4(tags$strong("Authors")),
@@ -3763,7 +3771,7 @@ body <- dashboardBody(
                     tags$img(src = "moteLogo.png", width = "200px", height = "180px"),
                     tags$img(src = "noaaLogo.png", width = "200px", height = "200px")
                   ),
-                  tags$div(style = 'margin-bottom: 20px',
+                  tags$div(style = "margin-bottom: 20px",
                     tags$img(src = "fdepLogo.png", width = "220px", height = "200px"),
                     tags$img(src = "fwcLogo.png", width = "200px", height = "220px")
                   ),
@@ -3776,7 +3784,6 @@ body <- dashboardBody(
       )
     )
   ),
-
   # ---- Right-side collapsible log panel (available on all tabs) ----
   tags$div(class = "log-toggle-tab",
     onclick = "document.getElementById('log_panel').classList.toggle('open');",
@@ -3802,7 +3809,7 @@ ui <- dashboardPage(
   skin = "black",
   header,
   sidebar,
-  body,
+  body
 )
 
 # Shiny Server ----
@@ -4215,7 +4222,7 @@ server <- function(input, output, session) {
                     "erosion" = "#ff5500")
 
     proxy <- proxy |>
-      addLegend("bottomleft",
+      addLegend("bottomright",
         colors = unname(rest_colors),
         labels = names(rest_colors),
         title = HTML("Restored<br/>Reef Status"),
@@ -4225,7 +4232,7 @@ server <- function(input, output, session) {
     # Legend for the selected symbolize-by field
     if (field == "current_state") {
       proxy <- proxy |>
-        addLegend("bottomleft",
+        addLegend("bottomright",
           colors = unname(state_colors), labels = names(state_colors),
           title = HTML("Current<br/>Reef Status"), opacity = 1
         )
@@ -4236,7 +4243,7 @@ server <- function(input, output, session) {
           title = HTML("Reef<br/>accretion<br/>potential<br/>(mm/yr)"),
           shape = "stadium", values = at,
           fillOpacity = 1, decreasing = TRUE,
-          position = "bottomleft"
+          position = "bottomright"
         )
     } else {
       pal <- switch(field,
@@ -4246,7 +4253,7 @@ server <- function(input, output, session) {
         "grossE_G" = "Gross<br/>bioerosion<br/>(kg CaCO\u00b3/m²/yr)"
       )
       proxy <- proxy |>
-        addLegend("bottomleft",
+        addLegend("bottomright",
           pal = pal,
           values = c(0, max(df[[field]], na.rm = TRUE)),
           title = HTML(ttl), opacity = 1,
