@@ -562,7 +562,7 @@ region_from_subregion <- function(subregion) {
     region <- "Puerto Rico"
   } else if (subregion == "Biscayne") {
     region <- "Biscayne"
-  } else if (subregion == "US_Virgin_Islands") {
+  } else if (grepl("Saint", subregion, fixed = TRUE)) {
     region <- "US Virgin Islands"
   } else {
     region <- "?"
