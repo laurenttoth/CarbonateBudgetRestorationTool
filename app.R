@@ -171,7 +171,7 @@ sp_erosion_urchins    <- read_sheet_safe(species_bioerosion_path, "Urchins")
 sp_erosion_sponges    <- read_sheet_safe(species_bioerosion_path, "Sponges")
 
 # NCRMP carbonate budget survey data
-df <- read.csv(here("data", "NCRMP_CarbonateBudgets_2014_to_2024.csv"))
+df <- read.csv(here("data", "NCRMP_CarbonateBudgets.csv"))
 
 # Create unique site IDs in case PRIMARY_SAMPLE_UNIT is reused/not unique
 df$site_id <- paste(df$YEAR, df$SUB_REGION, df$PRIMARY_SAMPLE_UNIT, sep = "_")
@@ -307,14 +307,10 @@ Int_rate_at <- function(cal_year) {
   (fit(cal_year) - fit(cal_year - 1)) * 1000        # m/yr -> mm/yr
 }
 
-# Calculate reef accretion potential
-df$rap <- df$net_G / 2.9 / (1 - 0.6265)
-df$current_state <- ifelse(df$rap > 0.5, "growth", ifelse(df$rap < -0.5, "erosion", "stasis"))
-
 # RAP percentile helper ----
-# Rank a RAP value against the NCRMP baseline distribution (df$rap).
+# Rank a RAP value against the NCRMP baseline distribution (df$RAP).
 rap_percentile <- function(rap_value) {
-  vals <- df$rap[is.finite(df$rap)]
+  vals <- df$RAP[is.finite(df$RAP)]
   if (length(vals) == 0) return(NA_real_)
   if (length(rap_value) != 1 || !is.finite(rap_value)) return(NA_real_)
   mean(vals < rap_value, na.rm = TRUE) * 100
@@ -341,20 +337,20 @@ percentile_color <- function(pct) {
 # Linear regression: RAP ~ % Cover ----
 # Used on the Home tab to translate a target percent-cover increase into a
 # projected ("restored") RAP for each site.
-fit <- lm(rap ~ hardCoral_PrctCvr, data = df)
+fit <- lm(RAP ~ hardCoral_PrctCvr, data = df)
 # summary(fit)
 
 # Quadratic model
 # df$hardCoral_PrctCvr_2 <- df$hardCoral_PrctCvr ^ 2
-# fit_q <- lm(rap ~ hardCoral_PrctCvr + hardCoral_PrctCvr_2, data = df)
+# fit_q <- lm(RAP ~ hardCoral_PrctCvr + hardCoral_PrctCvr_2, data = df)
 # summary(fit_q)
 
-# # smoothScatter(df$hardCoral_PrctCvr, df$rap) # Another way to plot the data
+# # smoothScatter(df$hardCoral_PrctCvr, df$RAP) # Another way to plot the data
 
 # # Plot the model
 # (Code retained for posterity; does not need to run every time.)
 # png(filename = here("cache", "RAP_LM.png"))
-# plot(rap ~ hardCoral_PrctCvr, data = df, pch = 20)
+# plot(RAP ~ hardCoral_PrctCvr, data = df, pch = 20)
 # abline(fit) # Add linear model to plot
 
 # # Generate prediction with quadratic model
@@ -558,6 +554,16 @@ region_from_subregion <- function(subregion) {
     region <- "Florida Keys"
   } else if (subregion == "DryTortugas") {
     region <- "Dry Tortugas"
+  } else if (subregion == "Flower_Garden_Banks") {
+    region <- "Flower Garden Banks"
+  } else if (subregion == "SoutheastFlorida") {
+    region <- "SEFCRI"
+  } else if (subregion == "Puerto_Rico") {
+    region <- "Puerto Rico"
+  } else if (subregion == "Biscayne") {
+    region <- "Biscayne"
+  } else if (subregion == "US_Virgin_Islands") {
+    region <- "US Virgin Islands"
   } else {
     region <- "?"
   }
@@ -2984,11 +2990,11 @@ body <- dashboardBody(
               # "Symbolize by": exclusive radio buttons
               radioButtons("symbolize_by", tags$strong("Symbolize by:"),
                 choices = c(
-                  "Reef Accretion Potential (RAP)" = "rap",
+                  "Reef Accretion Potential (RAP)" = "RAP",
                   "Reef State"                     = "current_state",
                   "Gross Bioerosion"               = "grossE_G"
                 ),
-                selected = "rap"
+                selected = "RAP"
               ),
 
               tags$hr(),
@@ -4077,14 +4083,14 @@ server <- function(input, output, session) {
 
     # Projected RAP from the target cover increase, via the regression slope
     inc <- if (is.null(input$target_cover_increase)) 0 else input$target_cover_increase
-    d$restored_rap <- d$rap + cover_rap_slope * inc
+    d$restored_rap <- d$RAP + cover_rap_slope * inc
     d$restored_state <- ifelse(d$restored_rap > 0.5, "growth", ifelse(d$restored_rap < -0.5, "erosion", "stasis"))
 
     # Halo / fill classification (only meaningful when inc > 0)
-    classify <- function(rap) {
-        if (rap > 0.5) {
+    classify <- function(RAP) {
+        if (RAP > 0.5) {
           "growth"
-        } else if (rap < -0.5) {
+        } else if (RAP < -0.5) {
           "erosion"
         } else {
           "stasis"
@@ -4100,7 +4106,7 @@ server <- function(input, output, session) {
       addProviderTiles(providers$Esri.WorldImagery,
         options = providerTileOptions(attribution = 'Map data &copy; <a href="https://www.esri.com/">Esri</a>')
       ) |>
-      setView(lng = -81, lat = 25.5, zoom = 8) |>
+      setView(lng = -81, lat = 25.5, zoom = 6) |>
       # Dedicated lowest pane for reef regions
       addMapPane("regions_pane", zIndex = 380) |>
 
@@ -4139,8 +4145,8 @@ server <- function(input, output, session) {
     # Choose fill color + legend per the selected symbolize-by field
     if (field == "current_state") {
       fill_cols <- num_pal_state(as.character(d$current_state))
-    } else if (field == "rap") {
-      fill_cols <- num_pal(d$rap)
+    } else if (field == "RAP") {
+      fill_cols <- num_pal(d$RAP)
     } else {
       pal <- switch(field,
         "grossE_G" = pal_gross
@@ -4150,7 +4156,7 @@ server <- function(input, output, session) {
 
     # In RAP mode, reduce "No Return" sites to 25% opacity
     # fill_opacity <- rep(0.85, nrow(d))
-    # if (field == "rap" && inc > 0) {
+    # if (field == "RAP" && inc > 0) {
     #   erod_idx <- which(d$halo == "erosion")
     #   fill_cols[erod_idx] <- "erosion"
     #   fill_opacity[erod_idx] <- 0.25
@@ -4205,7 +4211,7 @@ server <- function(input, output, session) {
           "<tr><td style='padding: 2px 8px 2px 0; font-weight: bold;'>Gross bioerosion:</td>",
           "<td style='padding: 2px 0;'>", round(grossE_G, 2), "kg CaCO₃/m²/yr</td></tr>",
           "<tr><td style='padding: 2px 8px 2px 0; font-weight: bold;'>Current RAP:</td>",
-          "<td style='padding: 2px 0;'>", round(rap, 2), " mm/yr (", current_state, ")</td></tr>",
+          "<td style='padding: 2px 0;'>", round(RAP, 2), " mm/yr (", current_state, ")</td></tr>",
           "<tr><td style='padding: 2px 8px 2px 0; font-weight: bold;'>RAP with restoration:</td>",
           "<td style='padding: 2px 0;'>", round(restored_rap, 2), " mm/yr (", restored_state, ")</td></tr>",
           "<tr><td style='padding: 2px 8px 2px 0; font-weight: bold;'>Water depth:</td>",
@@ -4236,7 +4242,7 @@ server <- function(input, output, session) {
           colors = unname(state_colors), labels = names(state_colors),
           title = HTML("Current<br/>Reef Status"), opacity = 1
         )
-    } else if (field == "rap") {
+    } else if (field == "RAP") {
       proxy <- proxy |>
         addLegendNumeric(
           pal = num_pal_rev,
@@ -4303,8 +4309,8 @@ server <- function(input, output, session) {
     if (field == "current_state") {
       fill_cols <- num_pal_state(as.character(bs$state))
     } else {
-      # default + rap both use the RAP palette
-      fill_cols <- num_pal(bs$rap)
+      # default + RAP both use the RAP palette
+      fill_cols <- num_pal(bs$RAP)
     }
 
     # Restored-RAP halo on the selected site (only if a model result exists)
@@ -4313,7 +4319,7 @@ server <- function(input, output, session) {
       if (!is.null(mr) && nrow(mr$budget_df) > 0) {
         horizon <- .safe_num(input$rest_horizon)
         hr <- min(horizon + 1, nrow(mr$budget_df))
-        base_rap     <- bs$rap[sel_idx]
+        base_rap     <- bs$RAP[sel_idx]
         restored_rap <- mr$budget_df$RAP_total[hr]
         halo_palette <- c("growth"  = "#002fff",
                           "stasis"  = "#ffff6d",
@@ -4357,7 +4363,7 @@ server <- function(input, output, session) {
           "<tr><td style='padding: 2px 8px 2px 0; font-weight: bold;'>Gross bioerosion:</td>",
           "<td style='padding: 2px 0;'>", round(gross_be, 2), " kg CaCO\u00b3/m²/yr</td></tr>",
           "<tr><td style='padding: 2px 8px 2px 0; font-weight: bold;'>Current RAP:</td>",
-          "<td style='padding: 2px 0;'>", round(rap, 2), " mm/yr (", state, ")</td></tr>",
+          "<td style='padding: 2px 0;'>", round(RAP, 2), " mm/yr (", state, ")</td></tr>",
           "<tr><td style='padding: 2px 8px 2px 0; font-weight: bold;'>RAP with restoration:</td>",
           "<td style='padding: 2px 0;'>", round(restored_rap, 2), " mm/yr (", restored_state, ")</td></tr>",
           "<tr><td style='padding: 2px 8px 2px 0; font-weight: bold;'>Coordinates:</td>",
@@ -4527,8 +4533,8 @@ server <- function(input, output, session) {
       be_micro <- if (consol_area > 0) (consol_area / area_val) * be_micro_rate else 0
 
       net_budget <- gross_budget - be_micro - be_macro
-      rap <- net_budget / 2.9 / (1 - 0.6265)
-      state <- if (rap > 0.5) "growth" else if (rap < -0.5) "erosion" else "stasis"
+      RAP <- net_budget / 2.9 / (1 - 0.6265)
+      state <- if (RAP > 0.5) "growth" else if (RAP < -0.5) "erosion" else "stasis"
 
       # Gross bioerosion figure for popup (whole-patch kg/yr, to echo NCRMP)
       gross_be <- (be_micro + be_macro)
@@ -4536,7 +4542,7 @@ server <- function(input, output, session) {
 
       data.frame(
         Unique_Site_ID = sid, lat = lat, lon = lon,
-        rap = rap, state = state, restored_rap = rap,  # default: baseline
+        RAP = RAP, state = state, restored_rap = RAP,  # default: baseline
         cover = total_cover, pfish = pfish, gross_be = gross_be,
         stringsAsFactors = FALSE
       )
@@ -5984,7 +5990,7 @@ output$restoration_mix_inputs <- renderUI({
 
     rap_baseline <- budget / 2.9 / (1 - bp)
 
-    list(cover = total_coral_pct_cvr, budget = budget, rap = rap_baseline, sim_duration = sim_duration)
+    list(cover = total_coral_pct_cvr, budget = budget, RAP = rap_baseline, sim_duration = sim_duration)
     })
   })
 
@@ -6015,12 +6021,12 @@ output$restoration_mix_inputs <- renderUI({
       return(list(
         cover  = .safe_num(b_cover),
         budget = .safe_num(b_budg),
-        rap    = .safe_num(b_rap)
+        RAP    = .safe_num(b_rap)
       ))
     }
     # "Current": live baseline.
     bm <- baseline_metrics()
-    list(cover = bm$cover, budget = bm$budget, rap = bm$rap)
+    list(cover = bm$cover, budget = bm$budget, RAP = bm$RAP)
   })
 
   # Baseline growth series for the timeline (originals only). Available as soon
@@ -6089,7 +6095,7 @@ output$restoration_mix_inputs <- renderUI({
 
     rap_restored <- budget / 2.9 / (1 - rp)
 
-    list(cover = total_coral_cover, budget = budget, rap = rap_restored)
+    list(cover = total_coral_cover, budget = budget, RAP = rap_restored)
     })
   })
 
@@ -6275,7 +6281,7 @@ output$restoration_mix_inputs <- renderUI({
       list(
         b_cover = b$cover,   r_cover = NULL,
         b_budget = b$budget, r_budget = NULL,
-        b_rap = b$rap,       r_rap = NULL
+        b_rap = b$RAP,       r_rap = NULL
       )
     }
   })
@@ -6320,7 +6326,7 @@ output$restoration_mix_inputs <- renderUI({
     parts <- suppressWarnings(as.numeric(strsplit(as.character(cd[1]), "\\|")[[1]]))
     if (length(parts) != 4 || any(is.na(parts))) return()
     rt_restored_hover(list(cover = parts[1], budget = parts[2],
-                           rap = parts[3], year = parts[4]))
+                           RAP = parts[3], year = parts[4]))
   }, ignoreInit = TRUE)
 
   # Set the Restored readout to the new result when the model changes (e.g. new target/site),
@@ -6328,7 +6334,7 @@ output$restoration_mix_inputs <- renderUI({
   observeEvent(final_vals(), {
     fv <- final_vals()
     rt_restored_hover(list(cover = fv$r_cover, budget = fv$r_budget,
-                           rap = fv$r_rap, year = .safe_num(input$sim_duration)))
+                           RAP = fv$r_rap, year = .safe_num(input$sim_duration)))
   }, ignoreInit = TRUE)
 
   # ---- Reactive graph surrounds ----
@@ -6387,7 +6393,7 @@ output$restoration_mix_inputs <- renderUI({
       return(h)
     }
     fv <- final_vals()
-    list(cover = fv$r_cover, budget = fv$r_budget, rap = fv$r_rap,
+    list(cover = fv$r_cover, budget = fv$r_budget, RAP = fv$r_rap,
          year = .safe_num(input$sim_duration))
   })
 
@@ -6404,7 +6410,7 @@ output$restoration_mix_inputs <- renderUI({
       icon = icon("balance-scale"), color = "blue")
   })
   output$rt_baseline_rap <- renderValueBox({
-    b_rap <- rt_baseline_current()$rap
+    b_rap <- rt_baseline_current()$RAP
     valueBox(paste0(round(b_rap, 2), " mm/yr"),
       div(class = "bordered-text",
         HTML(paste0("Reef accretion potential<br/>",
@@ -6437,18 +6443,18 @@ output$restoration_mix_inputs <- renderUI({
       icon = icon("balance-scale"), color = "blue")
   })
   output$rt_restored_rap <- renderValueBox({
-    rap <- rt_restored_current()$rap
-    valueBox(if (is.null(rap)) "NA" else paste0(round(rap, 2), " mm/yr"),
+    RAP <- rt_restored_current()$RAP
+    valueBox(if (is.null(RAP)) "NA" else paste0(round(RAP, 2), " mm/yr"),
         div(class = "bordered-text",
-          HTML(if (is.null(rap)) {
+          HTML(if (is.null(RAP)) {
             "Reef accretion potential<br/><br/>"
           } else {
               paste0("Reef accretion potential<br/>",
               "(this reef is ",
               "<span style='color:", # color determined by conditional below
-              if (rt_restored_current()$rap >= 0.5) "forestgreen" else if (rt_restored_current()$rap <= -0.5) "lightcoral" else "orange",
+              if (rt_restored_current()$RAP >= 0.5) "forestgreen" else if (rt_restored_current()$RAP <= -0.5) "lightcoral" else "orange",
               ";'>",
-              if (rt_restored_current()$rap >= 0.5) "growing" else if (rt_restored_current()$rap <= -0.5) "eroding" else "in stasis",
+              if (rt_restored_current()$RAP >= 0.5) "growing" else if (rt_restored_current()$RAP <= -0.5) "eroding" else "in stasis",
               "</span>",
               ")"
               )
@@ -6477,7 +6483,7 @@ output$restoration_mix_inputs <- renderUI({
     scn_obj <- timeline_scenario_obj()
     if (!is.null(scn_obj) && series_len(scn_obj$yearly_rap) > 0) {
       yr  <- series_col(scn_obj$yearly_rap, "year")
-      rp  <- series_col(scn_obj$yearly_rap, "rap")
+      rp  <- series_col(scn_obj$yearly_rap, "RAP")
       rpn <- series_col(scn_obj$yearly_rap, "rap_min")
       rpx <- series_col(scn_obj$yearly_rap, "rap_max")
       rpo <- series_col(scn_obj$yearly_rap, "rap_orig")
@@ -6776,7 +6782,7 @@ output$restoration_mix_inputs <- renderUI({
                              breaks = rap_axis_breaks(y_lo, y_hi)) +
           labs(x = "Years post-restoration", y = "RAP (mm/yr)") +
           theme_minimal(base_size = 14)
-        y0_rap <- b$rap
+        y0_rap <- b$RAP
       } else {
         y_lo <- rap_axis_min(min(bg_df$RAP_orig, na.rm = TRUE))
         rap_top <- max(c(bg_df$RAP_orig,
@@ -6849,7 +6855,7 @@ output$restoration_mix_inputs <- renderUI({
                            breaks = rap_axis_breaks(y_lo, y_hi)) +
         labs(x = "Years post-restoration", y = "RAP (mm/yr)") +
         theme_minimal(base_size = 14)
-      y0_rap <- b$rap
+      y0_rap <- b$RAP
     } else {
       # budget_df rows 1..(dur+1) map to Years 0..dur
       bd <- mr$budget_df
@@ -7183,7 +7189,7 @@ output$restoration_mix_inputs <- renderUI({
       yearly_rap <- lapply(seq_along(yrs), function(i) {
         list(
           year     = yrs[i],
-          rap      = round(.safe_num(bd$RAP_total[i]), 4),
+          RAP      = round(.safe_num(bd$RAP_total[i]), 4),
           rap_min  = round(.safe_num(if (!is.null(bd$RAP_total_min)) bd$RAP_total_min[i] else NA), 4),
           rap_max  = round(.safe_num(if (!is.null(bd$RAP_total_max)) bd$RAP_total_max[i] else NA), 4),
           rap_orig = round(.safe_num(bd$RAP_orig[i]), 4),
@@ -7210,7 +7216,7 @@ output$restoration_mix_inputs <- renderUI({
         yearly_rap <- lapply(seq_along(yrs), function(i) {
           list(
             year     = yrs[i],
-            rap      = round(.safe_num(bg_df0$RAP_orig[i]), 4),
+            RAP      = round(.safe_num(bg_df0$RAP_orig[i]), 4),
             rap_min  = round(.safe_num(if (!is.null(bg_df0$RAP_orig_min)) bg_df0$RAP_orig_min[i] else NA), 4),
             rap_max  = round(.safe_num(if (!is.null(bg_df0$RAP_orig_max)) bg_df0$RAP_orig_max[i] else NA), 4),
             rap_orig = round(.safe_num(bg_df0$RAP_orig[i]), 4),
@@ -7778,7 +7784,7 @@ output$restoration_mix_inputs <- renderUI({
       # Net budget = gross - generalized micro - (observed/regional) macro
       be_micro_effect <- cover_df$cvr[cover_df$taxon == "REQUIRED Unconsolidated substrate"] * be_micro_rate
       net_budget <- gross_budget - be_micro_effect - .safe0(bio_year)
-      rap <- net_budget / 2.9 / (1 - por)
+      RAP <- net_budget / 2.9 / (1 - por)
       # Bounded RAP uses the SAME average bioerosion (calc uncertainty only)
       net_budget_min <- gross_budget_min - be_micro_effect - .safe0(bio_year)
       net_budget_max <- gross_budget_max - be_micro_effect - .safe0(bio_year)
@@ -7787,7 +7793,7 @@ output$restoration_mix_inputs <- renderUI({
       total_coral_pct_cvr <- sum(cover_df$cvr, na.rm = TRUE)
 
       out <- rbind(out, data.frame(
-        Year = yr, RAP = rap, budget = net_budget, cover = total_coral_pct_cvr,
+        Year = yr, RAP = RAP, budget = net_budget, cover = total_coral_pct_cvr,
         RAP_min = rap_min, RAP_max = rap_max,
         stringsAsFactors = FALSE
       ))
@@ -7806,16 +7812,16 @@ output$restoration_mix_inputs <- renderUI({
     if (!is.null(ms)) {
       # Use the minimum present year as the "Baseline" year
       r <- ms[which.min(ms$Year), ] # [1, ]
-      return(list(cover = r$cover, budget = r$budget, rap = r$RAP))
+      return(list(cover = r$cover, budget = r$budget, RAP = r$RAP))
     }
 
     req(input$monitoring_selected_site)
     dat <- df |> filter(site_id == input$monitoring_selected_site) |> slice(1)
-    rap <- if (!is.null(dat$rap) && !is.na(dat$rap)) dat$rap else dat$net_G / 2.9 / (1 - 0.6265)
+    RAP <- if (!is.null(dat$RAP) && !is.na(dat$RAP)) dat$RAP else dat$net_G / 2.9 / (1 - 0.6265)
     list(
       cover  = dat$hardCoral_PrctCvr,
       budget = dat$net_G,
-      rap    = rap
+      RAP    = RAP
     )
   })
 
@@ -7828,15 +7834,15 @@ output$restoration_mix_inputs <- renderUI({
     ms <- monitoring_series()
     if (!is.null(ms) && nrow(ms) > 0) {
       r <- ms[which.max(ms$Year), ]
-      return(list(cover = r$cover, budget = r$budget, rap = r$RAP))
+      return(list(cover = r$cover, budget = r$budget, RAP = r$RAP))
     }
 
     base <- monitoring_baseline_vals()
     inc <- if (is.null(input$target_cover_increase)) 0 else input$target_cover_increase
-    restored_rap    <- base$rap + cover_rap_slope * inc
+    restored_rap    <- base$RAP + cover_rap_slope * inc
     restored_cover  <- base$cover + inc
     restored_budget <- restored_rap * 2.9 * (1 - 0.6265)
-    list(cover = restored_cover, budget = restored_budget, rap = restored_rap)
+    list(cover = restored_cover, budget = restored_budget, RAP = restored_rap)
   })
 
   output$monitoring_baseline_cover <- renderValueBox({
@@ -7855,14 +7861,14 @@ output$restoration_mix_inputs <- renderUI({
   })
   output$monitoring_baseline_rap <- renderValueBox({
     req(monitoring_baseline_vals())
-    valueBox(paste0(round(monitoring_baseline_vals()$rap, 2), " mm/yr"),
+    valueBox(paste0(round(monitoring_baseline_vals()$RAP, 2), " mm/yr"),
       div(class = "bordered-text",
         HTML(paste0("Reef accretion potential<br/>",
           "(this reef is ",
           "<span style='color:", # color determined by conditional below
-          if (monitoring_baseline_vals()$rap >= 0.5) "forestgreen" else if (monitoring_baseline_vals()$rap <= -0.5) "lightcoral" else "orange",
+          if (monitoring_baseline_vals()$RAP >= 0.5) "forestgreen" else if (monitoring_baseline_vals()$RAP <= -0.5) "lightcoral" else "orange",
           ";'>",
-          if (monitoring_baseline_vals()$rap >= 0.5) "growing" else if (monitoring_baseline_vals()$rap <= -0.5) "eroding" else "in stasis",
+          if (monitoring_baseline_vals()$RAP >= 0.5) "growing" else if (monitoring_baseline_vals()$RAP <= -0.5) "eroding" else "in stasis",
           "</span>",
           ")"
           )
@@ -7888,7 +7894,7 @@ output$restoration_mix_inputs <- renderUI({
     monitor_restored_hover(list(
       cover  = num[1],   # may be NA (map-driven)
       budget = num[2],   # may be NA (map-driven)
-      rap    = num[3],
+      RAP    = num[3],
       year   = num[4]
     ))
   }, ignoreInit = TRUE)
@@ -7907,12 +7913,12 @@ output$restoration_mix_inputs <- renderUI({
     if (is.null(h)) {
       if (is.null(base_r)) return(NULL)
       return(list(cover = base_r$cover, budget = base_r$budget,
-                  rap = base_r$rap, year = NA))
+                  RAP = base_r$RAP, year = NA))
     }
     list(
       cover  = if (is.na(h$cover))  (if (!is.null(base_r)) base_r$cover  else NA) else h$cover,
       budget = if (is.na(h$budget)) (if (!is.null(base_r)) base_r$budget else NA) else h$budget,
-      rap    = h$rap,
+      RAP    = h$RAP,
       year   = h$year
     )
   })
@@ -7935,18 +7941,18 @@ output$restoration_mix_inputs <- renderUI({
   })
   output$monitoring_restored_rap <- renderValueBox({
     cur <- monitoring_restored_current()
-    rap <- if (is.null(cur)) NULL else cur$rap
-    valueBox(if (is.null(rap) || is.na(rap)) "NA" else paste0(round(rap, 2), " mm/yr"),
+    RAP <- if (is.null(cur)) NULL else cur$RAP
+    valueBox(if (is.null(RAP) || is.na(RAP)) "NA" else paste0(round(RAP, 2), " mm/yr"),
       div(class = "bordered-text",
-        HTML(if (is.null(rap) || is.na(rap)) {
+        HTML(if (is.null(RAP) || is.na(RAP)) {
           "Reef accretion potential<br/><br/>"
         } else {
           paste0("Reef accretion potential<br/>",
             "(this reef is ",
             "<span style='color:",
-            if (rap >= 0.5) "forestgreen" else if (rap <= -0.5) "lightcoral" else "orange",
+            if (RAP >= 0.5) "forestgreen" else if (RAP <= -0.5) "lightcoral" else "orange",
             ";'>",
-            if (rap >= 0.5) "growing" else if (rap <= -0.5) "eroding" else "in stasis",
+            if (RAP >= 0.5) "growing" else if (RAP <= -0.5) "eroding" else "in stasis",
             "</span>)"
           )
         })
@@ -7987,7 +7993,7 @@ output$restoration_mix_inputs <- renderUI({
       label = paste0("Site: ", input$monitoring_selected_site),
       b_cover = b$cover, r_cover = r$cover,
       b_budget = b$budget, r_budget = r$budget,
-      b_rap = b$rap, r_rap = r$rap
+      b_rap = b$RAP, r_rap = r$RAP
     )
   })
 
@@ -8083,7 +8089,7 @@ output$restoration_mix_inputs <- renderUI({
       r <- monitoring_restored_vals()
       dur <- 10
       years <- 0:dur
-      rap_series <- b$rap + (r$rap - b$rap) * (years / dur)
+      rap_series <- b$RAP + (r$RAP - b$RAP) * (years / dur)
       tl <- data.frame(Year = years, RAP = rap_series, stringsAsFactors = FALSE)
 
       slr_for_axis <- if (isTRUE(input$monitoring_show_slr)) slr_refs else numeric(0)
@@ -8191,8 +8197,8 @@ output$restoration_mix_inputs <- renderUI({
         out <- data.frame(
           Site = input$monitoring_selected_site,
           Metric = c("Coral cover (%)", "Carbonate budget (kg/m²/yr)", "Reef accretion potential (mm/yr)"),
-          Baseline = c(b$cover, b$budget, b$rap),
-          Restored = c(r$cover, r$budget, r$rap)
+          Baseline = c(b$cover, b$budget, b$RAP),
+          Restored = c(r$cover, r$budget, r$RAP)
         )
         out$Change <- out$Restored - out$Baseline
         write.csv(out, file, row.names = FALSE)
