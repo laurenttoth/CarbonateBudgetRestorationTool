@@ -89,7 +89,7 @@ growth_rates <- read.csv(here("data", "growth_rates_ReefBudget_NCRMP_Aug2026.csv
 # Species-specific calcification rates
 calc_rates   <- read.csv(here("data", "Calcification_Rates_Courtney_et_al_2024.csv"))
 # Species-specific average colony diameters
-diams        <- read.csv(here("data", "NCRMP_Colony_Diam_Florida.csv"))
+diams        <- read.csv(here("data", "NCRMP_Colony_Diam.csv"))
 # Region- and habitat-specific bioerosion rates
 bioerosion   <- read.csv(here("data", "Bioerosion_Rates_Regional.csv"))
 # Species / morphology-specific Year 1 outplant mortality
