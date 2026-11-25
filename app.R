@@ -423,7 +423,12 @@ subregion_labels <- c(
   "UK"     = "UpperKeys",
   "MK"     = "MiddleKeys",
   "LK"     = "LowerKeys",
-  "DRTO"   = "DryTortugas"
+  "DRTO"   = "DryTortugas",
+  "STX"    = "SaintCroix",
+  "STT"    = "SaintThomas",
+  "STJ"    = "SaintJohn",
+  "PR"     = "PuertoRico",
+  "FGB"    = "FlowerGardenBanks"
 )
 
 # Abbreviate a species name to "G. species" unless it ends with "spp."
@@ -548,29 +553,30 @@ dhw_slope_lookup_fk <- tibble::tribble(
 )
 
 # Retrieve the appropriate region from the provided subregion.
+# Used to retrieve region-specific DHW slopes.
 # Update this function as more regional data is added.
 region_from_subregion <- function(subregion) {
   if (grepl("Keys", subregion, fixed = TRUE)) {
     region <- "Florida Keys"
   } else if (subregion == "DryTortugas") {
     region <- "Dry Tortugas"
-  } else if (subregion == "Flower_Garden_Banks") {
+  } else if (subregion == "FlowerGardenBanks") {
     region <- "Flower Garden Banks"
   } else if (subregion == "SoutheastFlorida") {
     region <- "SEFCRI"
-  } else if (subregion == "Puerto_Rico") {
+  } else if (subregion == "PuertoRico") {
     region <- "Puerto Rico"
   } else if (subregion == "Biscayne") {
     region <- "Biscayne"
   } else if (grepl("Saint", subregion, fixed = TRUE)) {
-    region <- "US Virgin Islands"
+    region <- "Virgin Islands"
   } else {
     region <- "?"
   }
 }
 
-# Retrieve degree-heating-week percent-loss slope from Webb's data.
-# Handle missing species and regions.
+# Retrieve degree-heating-week percent-loss slope interval from Webb's data.
+# Handle missing species and regions by assigning average values.
 get_dhw_intrvl <- function(s, subregion) {
 
   region <- region_from_subregion(subregion)
@@ -2909,7 +2915,7 @@ body <- dashboardBody(
                        text-shadow: -1px -1px 0 black, 1px -1px 0 black,
                                     -1px 1px 0 black, 1px 1px 0 black;
                                     ",
-              HTML("Displaying National Coral Reef Monitoring Program (NCRMP) data (2014-2024).<br/>
+              HTML("Displaying National Coral Reef Monitoring Program (NCRMP) survey site data (2014-2024).<br/>
                     The NCRMP is the world's largest coral-reef monitoring program, and is adminstered<br/>
                     by NOAA. Click a point for details.")
             )
@@ -4570,12 +4576,17 @@ server <- function(input, output, session) {
     }
 
     hab <- switch(input$subregion_choice,
-      "UpperKeys"        = c("Inshore", "Offshore", "MidChannel"),
-      "MiddleKeys"       = c("Inshore", "Offshore", "MidChannel"),
-      "LowerKeys"        = c("Inshore", "Offshore", "MidChannel"),
-      "DryTortugas"      = c("Bank", "Forereef", "Lagoon"),
-      "Biscayne"         = c("Inshore", "Offshore", "MidChannel"),
-      "SoutheastFlorida" = c("SEFCRI"),
+      "UpperKeys"         = c("Inshore", "Offshore", "MidChannel"),
+      "MiddleKeys"        = c("Inshore", "Offshore", "MidChannel"),
+      "LowerKeys"         = c("Inshore", "Offshore", "MidChannel"),
+      "DryTortugas"       = c("Bank", "Forereef", "Lagoon"),
+      "Biscayne"          = c("Inshore", "Offshore", "MidChannel"),
+      "SoutheastFlorida"  = c("SEFCRI"),
+      "SaintCroix"        = c("SaintCroix"),
+      "SaintThomas"       = c("SaintThomas"),
+      "SaintJohn"         = c("SaintJohn"),
+      "PuertoRico"        = c("PuertoRico"),
+      "FlowerGardenBanks" = c("FlowerGardenBanks"),
       character(0)
     )
     updateSelectInput(session, "habitat_choice",
@@ -6036,7 +6047,7 @@ output$restoration_mix_inputs <- renderUI({
     isolate({ with_logged_conditions({
     req(outplanting_ready())
     habitat       <- input$habitat_choice
-    subregion <- input$subregion_choice
+    subregion     <- input$subregion_choice
     site_area     <- .safe_num(input$site_area_m2)
     sim_duration  <- .safe_num(input$sim_duration)
     unconsolidated_pct_cvr <- .safe_num(input$base_REQUIRED_Unconsolidated_substrate)

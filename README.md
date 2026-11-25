@@ -62,6 +62,8 @@ Use this tab to simulate a restoration effort at a reef site. Follow these steps
 
     **(b) Create from scratch:** Use the inputs to name the site and designate its location, area, subregion, habitat, and baseline cover. Use the `Save baseline` button to save the scratch inputs in an `.xlsx` file which can be uploaded to the app in a subsequent session.
 
+    **Note:** Habitat designations are used to assign an average bioerosion rate to a site when site-specific bioerosion data is not submitted. Currently only the Florida Keys, Biscayne, and Dry Tortugas regions support differentiated habitat designations.
+
 2. Use the inputs in the `Restoration Mix` section of the `Restoration Scenario` box to designate the desired outcome, or the resources available for the restoration effort. There are two modes which drive the restoration simulation:  
 
     - **(a) Target cover:** When a target percent-cover is provided for a species, the number of outplants required to meet the target in the given scenario is calculated and displayed in the species' Outplants cell.  

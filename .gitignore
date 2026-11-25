@@ -13,3 +13,5 @@ cache
 .Rproj.user
 .Rproj.user
 .Rproj.user
+*.sr.lock
+*schema.ini
