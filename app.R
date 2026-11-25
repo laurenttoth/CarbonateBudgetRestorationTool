@@ -85,7 +85,7 @@ worldcountry <- fortify(world_data)
 # Assemblage-specific porosity
 porosity     <- read.csv(here("data", "Porosity.csv"))
 # Species-specific growth rates (linear extension and planar growth)
-growth_rates <- read.csv(here("data", "growth_rates_ReefBudget_NCRMP_Aug2026.csv"))
+growth_rates <- read.csv(here("data", "growth_rates_ReefBudget_NCRMP_Nov2026.csv"))
 # Species-specific calcification rates
 calc_rates   <- read.csv(here("data", "Calcification_Rates_Courtney_et_al_2024.csv"))
 # Species-specific average colony diameters
