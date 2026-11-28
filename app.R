@@ -626,6 +626,7 @@ get_dhw_intrvl <- function(s, subregion) {
 pbr <- c(0.60, 0.35, 0.15, 0.05)
 
 # Species vectors for porosity and partial mortality calculations:
+# NOTE: Update thess lists to include all Gulf/Caribbean spp!
 all_massive_species <- c(
   "Colpophyllia natans",
   "Diploria labyrinthiformis",
@@ -801,7 +802,7 @@ outplant_mortality_by_size <- function(size, sp) {
 }
 
 # Assemblage-porosity selector ----
-# Chooses Acropora / Massive / Mixed porosity (as a proportion) from a
+# Determines site assemblage porosity interval (as a proportion) from a
 # cover_df with columns `taxon` and a numeric cover column named by cover_col.
 assemblage_porosity <- function(cover_df, cover_col) {
   # Empty input -> Mixed-assemblage porosity (proportion), no classification
@@ -809,7 +810,7 @@ assemblage_porosity <- function(cover_df, cover_col) {
     return(porosity$Porosity[porosity$Assemblage == "Mixed"] / 100)
   }
   # Collapse any duplicate taxa (repeated .xlsx rows, auto + manual adds) so each
-  # taxon contributes a single scalar. Without this, a taxon matching multiple
+  # taxon contributes a single scalar. Without this step, a taxon matching multiple
   # rows makes the `&&` classification below receive a length>1 logical.
   cover_df <- stats::aggregate(
     stats::as.formula(paste(cover_col, "~ taxon")),
@@ -817,6 +818,7 @@ assemblage_porosity <- function(cover_df, cover_col) {
   )
 
   total_pct <- sum(cover_df[[cover_col]], na.rm = TRUE)
+  # Determine total massive-morphology percentage
   massive_pct <- 0
   for (s in all_massive_species) {
     if (s %in% cover_df$taxon) {
@@ -831,23 +833,58 @@ assemblage_porosity <- function(cover_df, cover_col) {
     branch_pct <- branch_pct + sp_pct
   }
 
-  if (total_pct > 0 && branch_pct > total_pct * 0.75) {
-    por <- porosity$Porosity[porosity$Assemblage == "Acropora"]
-  } else if (total_pct > 0 && massive_pct > total_pct * 0.75) {
-    por <- porosity$Porosity[porosity$Assemblage == "Massive"]
-  } else {
-    por <- porosity$Porosity[porosity$Assemblage == "Mixed"]
+  # Determine the cover of all species present in the dataframe not covered by branching/massive designations
+  other_pct <- total_pct - (massive_pct + branch_pct)
+
+  apal <- "Acropora palmata"
+  apal_pct <- if (apal %in% cover_df$taxon) cover_df[cover_df$taxon == apal, cover_col] else 0
+  acer <- "Acropora cervicornis"
+  acer_pct <- if (acer %in% cover_df$taxon) cover_df[cover_df$taxon == acer, cover_col] else 0
+  orb <- "Orbicella"
+  # If any record contains "Orbicella" (annularis, faveolata, franksi), sum them all to get the total Orbicella cover.
+  orb_pct <- if (any(str_detect(cover_df$taxon, orb))) sum(cover_df[str_detect(cover_df$taxon, orb), cover_col]) else 0
+
+  # 60% dominance threshold to assign species-specific porosity.
+  # If no species reaches 60% cover, use a morph-specific porosity.
+  # If no morph reaches 60%, use "Mixed".
+  thresh_pct <- total_pct * 0.60
+  por_rec <- NULL
+  if (total_pct > 0) {
+    # Retrieve the appropriate porosity record.
+    if (apal_pct > thresh_pct) {
+      por_rec <- porosity[porosity$Assemblage == "Acropora palmata", ]
+    } else if (acer_pct > thresh_pct) {
+      por_rec <- porosity[porosity$Assemblage == "Acropora cervicornis", ]
+    } else if (orb_pct > thresh_pct) {
+      por_rec <- porosity[porosity$Assemblage == "Orbicella spp.", ]
+    } else if (massive_pct > thresh_pct) {
+      por_rec <- porosity[porosity$Assemblage == "Massive", ]
+    } else if (branch_pct > thresh_pct) {
+      por_rec <- porosity[porosity$Assemblage == "Submassive branched", ]
+    } else if (other_pct > thresh_pct) {
+      por_rec <- porosity[porosity$Assemblage == "Submassive encrusting", ]
+  }}
+  # Use "Mixed" porosity if no record was found (e.g. no species/morph reached 60% cover).
+  if (is.null(por_rec) || nrow(por_rec) == 0) {
+    por_rec <- porosity[porosity$Assemblage == "Mixed", ]
   }
-  por / 100 # proportion
+  por <- por_rec[1, "Porosity"]
+  por_se <- por_rec[1, "SE"]
+  por <- por / 100 # proportion
+  por_se <- por_se / 100
+  # Determine 95% confidence interval for the porosity estimate
+  por_lo <- por - (1.96 * por_se)
+  por_hi <- por + (1.96 * por_se)
+  c(por_lo, por, por_hi) # Return the porosity interval as a vector (proportion)
 }
 
-baseline_bioerosion_RAP <- function(bg_df, site_area, uc_pct, be_micro_rate, macrobioerosion, bp,
+baseline_bioerosion_RAP <- function(bg_df, site_area, uc_pct, be_micro_rate, macrobioerosion, bp_intrvl,
                                     be_sd_lo = NA_real_, be_sd_hi = NA_real_) {
     # Apply bioerosion to baseline growth df:
     bg_df$consol_area_orig <- site_area - (site_area * uc_pct / 100) - (site_area * bg_df$pct_cvr_orig / 100)
     bg_df$microbioerosion  <- (bg_df$consol_area_orig / site_area) * be_micro_rate # Multiply the general microbioerosion rate by the proportion of available consolidated sediment
     bg_df$carb_budg_orig   <- bg_df$carb_budg_orig - bg_df$microbioerosion - macrobioerosion
-    bg_df$RAP_orig         <- bg_df$carb_budg_orig / 2.9 / (1 - bp)
+    bg_df$RAP_orig         <- bg_df$carb_budg_orig / 2.9 / bp_intrvl[2]
 
     # Bounded RAP. min = low calcification + HIGH erosion (macro + +1 SD);
     # max = high calcification + LOW erosion (macro + -1 SD). When bounds/SDs
@@ -857,8 +894,8 @@ baseline_bioerosion_RAP <- function(bg_df, site_area, uc_pct, be_micro_rate, mac
       macro_lo <- macrobioerosion + (if (is.finite(be_sd_lo)) be_sd_lo else 0)
       bg_df$carb_budg_orig_min <- bg_df$carb_budg_orig_min - bg_df$microbioerosion - macro_hi
       bg_df$carb_budg_orig_max <- bg_df$carb_budg_orig_max - bg_df$microbioerosion - macro_lo
-      bg_df$RAP_orig_min <- bg_df$carb_budg_orig_min / 2.9 / (1 - bp)
-      bg_df$RAP_orig_max <- bg_df$carb_budg_orig_max / 2.9 / (1 - bp)
+      bg_df$RAP_orig_min <- bg_df$carb_budg_orig_min / 2.9 / bp_intrvl[1]
+      bg_df$RAP_orig_max <- bg_df$carb_budg_orig_max / 2.9 / bp_intrvl[3]
     }
 
     bg_df
@@ -1437,10 +1474,10 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
   be_micro_rate   <- 0.24 # kg CaCO3/m2 consolidated substrate/yr
 
   # Assign porosity by target assemblage (drives total/restored RAP).
-  por <- assemblage_porosity(target_cover_df, "target_cvr_pct")
+  por_intrvl <- assemblage_porosity(target_cover_df, "target_cvr_pct")
   # Baseline-assemblage porosity (drives RAP_orig) so the originals' curve is
   # independent of the restoration target and matches baseline_growth().
-  base_por <- assemblage_porosity(
+  base_por_intrvl <- assemblage_porosity(
     data.frame(taxon = target_cover_df$taxon,
                current_cvr_pct = target_cover_df$current_cvr_pct,
                stringsAsFactors = FALSE),
@@ -1972,22 +2009,22 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
   # Drop any leftover NA CCA placeholders (e.g., a CCA row with no grown area).
   end_cover_by_species <- end_cover_by_species[!is.na(end_cover_by_species)]
 
-  por <- assemblage_porosity(target_cover_df, "target_cvr_pct")
+  por_intrvl <- assemblage_porosity(target_cover_df, "target_cvr_pct")
 
   # Net budgets: subtract per-year micro + macro bioerosion.
   budget_df$carb_budg_total <- budget_df$carb_budg_total - budget_df$microbioerosion - macrobioerosion
-  budget_df$RAP_total       <- budget_df$carb_budg_total / 2.9 / (1 - por)
+  budget_df$RAP_total       <- budget_df$carb_budg_total / 2.9 / por_intrvl[2]
   budget_df$carb_budg_total_min <- budget_df$carb_budg_total_min - budget_df$microbioerosion - macro_hi
   budget_df$carb_budg_total_max <- budget_df$carb_budg_total_max - budget_df$microbioerosion - macro_lo
-  budget_df$RAP_total_min <- budget_df$carb_budg_total_min / 2.9 / (1 - por)
-  budget_df$RAP_total_max <- budget_df$carb_budg_total_max / 2.9 / (1 - por)
+  budget_df$RAP_total_min <- budget_df$carb_budg_total_min / 2.9 / por_intrvl[1]
+  budget_df$RAP_total_max <- budget_df$carb_budg_total_max / 2.9 / por_intrvl[3]
 
   budget_df$carb_budg_orig <- budget_df$carb_budg_orig - budget_df$microbioerosion - macrobioerosion
-  budget_df$RAP_orig       <- budget_df$carb_budg_orig / 2.9 / (1 - base_por)
+  budget_df$RAP_orig       <- budget_df$carb_budg_orig / 2.9 / base_por_intrvl[2]
   budget_df$carb_budg_orig_min <- carb_budg_orig_min - budget_df$microbioerosion - macro_hi
   budget_df$carb_budg_orig_max <- carb_budg_orig_max - budget_df$microbioerosion - macro_lo
-  budget_df$RAP_orig_min <- budget_df$carb_budg_orig_min / 2.9 / (1 - base_por)
-  budget_df$RAP_orig_max <- budget_df$carb_budg_orig_max / 2.9 / (1 - base_por)
+  budget_df$RAP_orig_min <- budget_df$carb_budg_orig_min / 2.9 / base_por_intrvl[1]
+  budget_df$RAP_orig_max <- budget_df$carb_budg_orig_max / 2.9 / base_por_intrvl[3]
 
   log_msg(str_pad(" Restoration simulation complete ", side = "both", width = 90, pad = "="), "\n\n")
 
@@ -5965,7 +6002,7 @@ output$restoration_mix_inputs <- renderUI({
     )
     cover_df$cvr[is.na(cover_df$cvr)] <- 0
 
-    por <- assemblage_porosity(cover_df, "cvr")
+    por_intrvl <- assemblage_porosity(cover_df, "cvr")
 
     area_val_num <- .safe_num(input$site_area_m2)
     if (area_val_num <= 0) area_val_num <- 100
@@ -5997,9 +6034,9 @@ output$restoration_mix_inputs <- renderUI({
     # Baseline-assemblage porosity from the entered baseline covers
     base_cover_df <- data.frame(taxon = sp, cvr = covers, stringsAsFactors = FALSE)
     base_cover_df$cvr[is.na(base_cover_df$cvr)] <- 0
-    bp <- assemblage_porosity(base_cover_df, "cvr")
+    bp_intrvl <- assemblage_porosity(base_cover_df, "cvr")
 
-    rap_baseline <- budget / 2.9 / (1 - bp)
+    rap_baseline <- budget / 2.9 / bp_intrvl[2]
 
     list(cover = total_coral_pct_cvr, budget = budget, RAP = rap_baseline, sim_duration = sim_duration)
     })
@@ -6064,7 +6101,7 @@ output$restoration_mix_inputs <- renderUI({
     }
     if (all(bdf$current_cvr_pct <= 0)) return(NULL)
 
-    por <- assemblage_porosity(bdf, "current_cvr_pct")
+    por_intrvl <- assemblage_porosity(bdf, "current_cvr_pct")
 
     #tryCatch(
       list(
@@ -6077,7 +6114,7 @@ output$restoration_mix_inputs <- renderUI({
           baseline_cover_df = bdf,
           progress_cb = progress_say
         ),
-        porosity = por
+        porosity = por_intrvl
       ) # ,
      # error = function(e) NULL
     #)
@@ -6104,7 +6141,7 @@ output$restoration_mix_inputs <- renderUI({
     rest_cover_df <- data.frame(taxon = sp, cvr = restored_cvr_vec, stringsAsFactors = FALSE)
     rp <- assemblage_porosity(rest_cover_df, "cvr")
 
-    rap_restored <- budget / 2.9 / (1 - rp)
+    rap_restored <- budget / 2.9 / rp
 
     list(cover = total_coral_cover, budget = budget, RAP = rap_restored)
     })
@@ -6707,7 +6744,7 @@ output$restoration_mix_inputs <- renderUI({
     bg_ok <- !is.null(bg) &&
              is.data.frame(bg[[1]]) && nrow(bg[[1]]) > 0
     bg_df <- if (bg_ok) bg[[1]] else NULL
-    bp    <- if (bg_ok) bg[[2]] else 0.6265  # baseline porosity fallback
+    bp_intrvl <- if (bg_ok) bg[[2]] else rep(0.6265, 3)  # baseline porosity fallback
 
     site_area <- isolate(.safe_num(input$site_area_m2))
     uc_pct    <- isolate(.safe_num(input$base_REQUIRED_Unconsolidated_substrate))
@@ -6717,7 +6754,7 @@ output$restoration_mix_inputs <- renderUI({
     if (!is.null(bg_df)) {
       be_sd_bg <- isolate(bioerosion_stdev(input$subregion_choice, input$habitat_choice))
       bg_df <- baseline_bioerosion_RAP(bg_df, site_area, uc_pct, be_micro_rate,
-                                       macrobioerosion, bp,
+                                       macrobioerosion, bp_intrvl,
                                        be_sd_lo = be_sd_bg[1], be_sd_hi = be_sd_bg[2])
     }
 
@@ -7757,7 +7794,7 @@ output$restoration_mix_inputs <- renderUI({
       )
       cover_df$cvr[is.na(cover_df$cvr)] <- 0
 
-      por <- assemblage_porosity(cover_df, "cvr")
+      por_intrvl <- assemblage_porosity(cover_df, "cvr")
 
       # Area-occupied patch calcification flux (kg CaCO3/yr), then per-m2
       patch_budget <- 0
@@ -7795,12 +7832,12 @@ output$restoration_mix_inputs <- renderUI({
       # Net budget = gross - generalized micro - (observed/regional) macro
       be_micro_effect <- cover_df$cvr[cover_df$taxon == "REQUIRED Unconsolidated substrate"] * be_micro_rate
       net_budget <- gross_budget - be_micro_effect - .safe0(bio_year)
-      RAP <- net_budget / 2.9 / (1 - por)
+      RAP <- net_budget / 2.9 / por_intrvl[2]
       # Bounded RAP uses the SAME average bioerosion (calc uncertainty only)
       net_budget_min <- gross_budget_min - be_micro_effect - .safe0(bio_year)
       net_budget_max <- gross_budget_max - be_micro_effect - .safe0(bio_year)
-      rap_min <- net_budget_min / 2.9 / (1 - por)
-      rap_max <- net_budget_max / 2.9 / (1 - por)
+      rap_min <- net_budget_min / 2.9 / por_intrvl[1]
+      rap_max <- net_budget_max / 2.9 / por_intrvl[3]
       total_coral_pct_cvr <- sum(cover_df$cvr, na.rm = TRUE)
 
       out <- rbind(out, data.frame(
