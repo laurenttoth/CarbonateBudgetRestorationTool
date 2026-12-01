@@ -164,11 +164,12 @@ coral_svg_raw <- tryCatch(
 # Strip any XML/doctype prolog so the markup can be inlined inside a <div>.
 coral_svg_inline <- sub("(?s)^.*?(<svg)", "\\1", coral_svg_raw, perl = TRUE)
 
-# Species-specific bioerosion rates
-species_bioerosion_path <- here("data", "Bioerosion_Rates_Species.xlsx")
-sp_erosion_parrotfish <- read_sheet_safe(species_bioerosion_path, "Parrotfish")
-sp_erosion_urchins    <- read_sheet_safe(species_bioerosion_path, "Urchins")
-sp_erosion_sponges    <- read_sheet_safe(species_bioerosion_path, "Sponges")
+# Species-specific bioerosion rates + site-specific rugosity
+bioerosion_data_path <- here("data", "Bioerosion_Rates_Species.xlsx")
+erosion_parrotfish <- read_sheet_safe(bioerosion_data_path, "Parrotfish")
+erosion_urchins    <- read_sheet_safe(bioerosion_data_path, "Urchins")
+erosion_sponges    <- read_sheet_safe(bioerosion_data_path, "Sponges")
+# erosion_rugosity   <- read_sheet_safe(bioerosion_data_path, "Rugosity")
 
 # NCRMP carbonate budget survey data
 df <- read.csv(here("data", "NCRMP_CarbonateBudgets.csv"))
@@ -884,7 +885,7 @@ baseline_bioerosion_RAP <- function(bg_df, site_area, uc_pct, be_micro_rate, mac
     bg_df$consol_area_orig <- site_area - (site_area * uc_pct / 100) - (site_area * bg_df$pct_cvr_orig / 100)
     bg_df$microbioerosion  <- (bg_df$consol_area_orig / site_area) * be_micro_rate # Multiply the general microbioerosion rate by the proportion of available consolidated sediment
     bg_df$carb_budg_orig   <- bg_df$carb_budg_orig - bg_df$microbioerosion - macrobioerosion
-    bg_df$RAP_orig         <- bg_df$carb_budg_orig / 2.9 / bp_intrvl[2]
+    bg_df$RAP_orig         <- bg_df$carb_budg_orig / 2.9 / (1 - bp_intrvl[2])
 
     # Bounded RAP. min = low calcification + HIGH erosion (macro + +1 SD);
     # max = high calcification + LOW erosion (macro + -1 SD). When bounds/SDs
@@ -894,8 +895,8 @@ baseline_bioerosion_RAP <- function(bg_df, site_area, uc_pct, be_micro_rate, mac
       macro_lo <- macrobioerosion + (if (is.finite(be_sd_lo)) be_sd_lo else 0)
       bg_df$carb_budg_orig_min <- bg_df$carb_budg_orig_min - bg_df$microbioerosion - macro_hi
       bg_df$carb_budg_orig_max <- bg_df$carb_budg_orig_max - bg_df$microbioerosion - macro_lo
-      bg_df$RAP_orig_min <- bg_df$carb_budg_orig_min / 2.9 / bp_intrvl[1]
-      bg_df$RAP_orig_max <- bg_df$carb_budg_orig_max / 2.9 / bp_intrvl[3]
+      bg_df$RAP_orig_min <- bg_df$carb_budg_orig_min / 2.9 / (1 - bp_intrvl[1])
+      bg_df$RAP_orig_max <- bg_df$carb_budg_orig_max / 2.9 / (1 - bp_intrvl[3])
     }
 
     bg_df
@@ -2013,18 +2014,18 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
 
   # Net budgets: subtract per-year micro + macro bioerosion.
   budget_df$carb_budg_total <- budget_df$carb_budg_total - budget_df$microbioerosion - macrobioerosion
-  budget_df$RAP_total       <- budget_df$carb_budg_total / 2.9 / por_intrvl[2]
+  budget_df$RAP_total       <- budget_df$carb_budg_total / 2.9 / (1 - por_intrvl[2])
   budget_df$carb_budg_total_min <- budget_df$carb_budg_total_min - budget_df$microbioerosion - macro_hi
   budget_df$carb_budg_total_max <- budget_df$carb_budg_total_max - budget_df$microbioerosion - macro_lo
-  budget_df$RAP_total_min <- budget_df$carb_budg_total_min / 2.9 / por_intrvl[1]
-  budget_df$RAP_total_max <- budget_df$carb_budg_total_max / 2.9 / por_intrvl[3]
+  budget_df$RAP_total_min <- budget_df$carb_budg_total_min / 2.9 / (1 - por_intrvl[1])
+  budget_df$RAP_total_max <- budget_df$carb_budg_total_max / 2.9 / (1 - por_intrvl[3])
 
   budget_df$carb_budg_orig <- budget_df$carb_budg_orig - budget_df$microbioerosion - macrobioerosion
-  budget_df$RAP_orig       <- budget_df$carb_budg_orig / 2.9 / base_por_intrvl[2]
-  budget_df$carb_budg_orig_min <- carb_budg_orig_min - budget_df$microbioerosion - macro_hi
-  budget_df$carb_budg_orig_max <- carb_budg_orig_max - budget_df$microbioerosion - macro_lo
-  budget_df$RAP_orig_min <- budget_df$carb_budg_orig_min / 2.9 / base_por_intrvl[1]
-  budget_df$RAP_orig_max <- budget_df$carb_budg_orig_max / 2.9 / base_por_intrvl[3]
+  budget_df$RAP_orig       <- budget_df$carb_budg_orig / 2.9 / (1 - base_por_intrvl[2])
+  budget_df$carb_budg_orig_min <- budget_df$carb_budg_orig_min - budget_df$microbioerosion - macro_hi
+  budget_df$carb_budg_orig_max <- budget_df$carb_budg_orig_max - budget_df$microbioerosion - macro_lo
+  budget_df$RAP_orig_min <- budget_df$carb_budg_orig_min / 2.9 / (1 - base_por_intrvl[1])
+  budget_df$RAP_orig_max <- budget_df$carb_budg_orig_max / 2.9 / (1 - base_por_intrvl[3])
 
   log_msg(str_pad(" Restoration simulation complete ", side = "both", width = 90, pad = "="), "\n\n")
 
@@ -2079,7 +2080,7 @@ urchin_test_size <- function(diam_str) {
 
 # Sponge bioerosion (kg CaCO3/m2/yr) for one year's rows.
 #   area_m2 = Area_cm2 / 1e4; contribution = area_m2 * rate / Survey_Area_Sponges_m2
-compute_sponge_erosion <- function(rows, rate_df) {
+compute_sponge_erosion <- function(rows, rate_df, rugosity) {
   if (sheet_is_empty(rows) || is.null(rate_df)) return(0)
   total <- 0
   for (i in seq_len(nrow(rows))) {
@@ -2089,7 +2090,7 @@ compute_sponge_erosion <- function(rows, rate_df) {
     area_m2   <- .safe0(rows$Area_cm2[i]) / 1e4
     survey_m2 <- .safe0(rows$Survey_Area_Sponges_m2[i])
     if (survey_m2 <= 0) next
-    total <- total + (area_m2 * rate[1]) / survey_m2
+    total <- total + (area_m2 * rate[1]) / survey_m2 * rugosity
   }
   total
 }
@@ -4092,6 +4093,16 @@ server <- function(input, output, session) {
   observeEvent(input$sim_duration, {
     if (.safe_num(input$sim_duration) < 10) {
       updateSliderInput(session, "sim_duration", value = 10)
+      showNotification("Warning: Allow a simulation duration of at least 10 years.", type = "warning")
+    }
+  }, ignoreInit = TRUE)
+
+  # Horizon ceiling: snap any selection above the duration back to the duration.
+  # A horizon which exceeds the simulation duration is not allowed.
+  observeEvent(input$rest_horizon, {
+    if (.safe_num(input$rest_horizon) > .safe_num(input$sim_duration)) {
+      updateSliderInput(session, "rest_horizon", value = .safe_num(input$sim_duration))
+      showNotification("Warning: The restoration horizon may not exceed the simulation duration.", type = "warning")
     }
   }, ignoreInit = TRUE)
 
@@ -6036,7 +6047,7 @@ output$restoration_mix_inputs <- renderUI({
     base_cover_df$cvr[is.na(base_cover_df$cvr)] <- 0
     bp_intrvl <- assemblage_porosity(base_cover_df, "cvr")
 
-    rap_baseline <- budget / 2.9 / bp_intrvl[2]
+    rap_baseline <- budget / 2.9 / (1 - bp_intrvl[2])
 
     list(cover = total_coral_pct_cvr, budget = budget, RAP = rap_baseline, sim_duration = sim_duration)
     })
@@ -6141,7 +6152,7 @@ output$restoration_mix_inputs <- renderUI({
     rest_cover_df <- data.frame(taxon = sp, cvr = restored_cvr_vec, stringsAsFactors = FALSE)
     rp <- assemblage_porosity(rest_cover_df, "cvr")
 
-    rap_restored <- budget / 2.9 / rp
+    rap_restored <- budget / 2.9 / (1 - rp)
 
     list(cover = total_coral_cover, budget = budget, RAP = rap_restored)
     })
@@ -7600,16 +7611,24 @@ output$restoration_mix_inputs <- renderUI({
     pf <- subset_site(sheets$Parrotfish)
     ur <- subset_site(sheets$Urchins)
     sp <- subset_site(sheets$Sponges)
+    ru <- subset_site(sheets$Rugosity)
 
     # Union of all Years_Post_Restoration values across non-empty sheets
     yr_of <- function(x) if (sheet_is_empty(x) || !("Years_Post_Restoration" %in% names(x))) numeric(0) else unique(x$Years_Post_Restoration)
-    all_years <- sort(unique(c(yr_of(pf), yr_of(ur), yr_of(sp), yr_of(cvr_recs))))
+    all_years <- sort(unique(c(yr_of(pf), yr_of(ur), yr_of(sp), yr_of(ru))))
     if (length(all_years) == 0) return(NULL)
 
     unobserved_all <- character(0)
     by_year <- setNames(numeric(length(all_years)), as.character(all_years))
 
     for (yr in all_years) {
+      # Rugosity
+      rug <- if (!sheet_is_empty(ru)) {
+        ru[ru$Years_Post_Restoration == yr, "Rugosity"]
+      } else {
+        NA
+      }
+
       # Parrotfish
       if (!sheet_is_empty(pf)) {
         rows <- pf[pf$Years_Post_Restoration == yr & pf$Life_phase != "JU", , drop = FALSE]
@@ -7619,7 +7638,7 @@ output$restoration_mix_inputs <- renderUI({
           i <- nearest_value(pf$Years_Post_Restoration, yr)
           rows <- pf[pf$Years_Post_Restoration == i & pf$Life_phase != "JU", , drop = FALSE]
         }
-        pfr <- compute_parrotfish_erosion(rows, sp_erosion_parrotfish)
+        pfr <- compute_parrotfish_erosion(rows, erosion_parrotfish)
         pf_val <- pfr$total
 
         unobserved_all <- c(unobserved_all, pfr$unobserved)
@@ -7633,7 +7652,7 @@ output$restoration_mix_inputs <- renderUI({
           i <- nearest_value(ur$Years_Post_Restoration, yr)
           rows <- ur[ur$Years_Post_Restoration == i, , drop = FALSE]
         }
-        compute_urchin_erosion(rows, sp_erosion_urchins)
+        compute_urchin_erosion(rows, erosion_urchins)
       } else {
         reg$urchin
       }
@@ -7644,7 +7663,7 @@ output$restoration_mix_inputs <- renderUI({
           i <- nearest_value(sp$Years_Post_Restoration, yr)
           rows <- sp[sp$Years_Post_Restoration == i, , drop = FALSE]
         }
-        compute_sponge_erosion(rows, sp_erosion_sponges)
+        compute_sponge_erosion(rows, erosion_sponges, rug)
       } else {
         reg$sponge
       }
@@ -7832,12 +7851,12 @@ output$restoration_mix_inputs <- renderUI({
       # Net budget = gross - generalized micro - (observed/regional) macro
       be_micro_effect <- cover_df$cvr[cover_df$taxon == "REQUIRED Unconsolidated substrate"] * be_micro_rate
       net_budget <- gross_budget - be_micro_effect - .safe0(bio_year)
-      RAP <- net_budget / 2.9 / por_intrvl[2]
+      RAP <- net_budget / 2.9 / (1 - por_intrvl[2])
       # Bounded RAP uses the SAME average bioerosion (calc uncertainty only)
       net_budget_min <- gross_budget_min - be_micro_effect - .safe0(bio_year)
       net_budget_max <- gross_budget_max - be_micro_effect - .safe0(bio_year)
-      rap_min <- net_budget_min / 2.9 / por_intrvl[1]
-      rap_max <- net_budget_max / 2.9 / por_intrvl[3]
+      rap_min <- net_budget_min / 2.9 / (1 - por_intrvl[1])
+      rap_max <- net_budget_max / 2.9 / (1 - por_intrvl[3])
       total_coral_pct_cvr <- sum(cover_df$cvr, na.rm = TRUE)
 
       out <- rbind(out, data.frame(
