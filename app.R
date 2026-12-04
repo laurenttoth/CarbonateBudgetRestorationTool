@@ -145,6 +145,62 @@ null_to_zero <- function(v, positive_null = FALSE) {
   if (is.null(v) || is.na(v)) 0 else v
 }
 
+# Confidence-interval magnitude vector
+CI_Z <- 1.96
+# Confidence-interval helper
+ci95 <- function(mean, sd = NA_real_, se = NA_real_, lo = NA_real_, hi = NA_real_,
+floor = -Inf, ceiling = Inf, z = CI_Z) {
+  f <- function(x) {
+    x <- suppressWarnings(as.numeric(x))
+    if (length(x) && is.finite(x[1])) x[1] else NA_real_
+  }
+  m <- f(mean); sd <- f(sd); se <- f(se); lo <- f(lo); hi <- f(hi)
+  if (is.na(m)) {
+    out <- rep(NA_real_, 3); attr(out, "method") <- "unavailable"; return(out)
+  }
+  if (!is.na(se)) {
+    l <- m - z * se; h <- m + z * se; how <- sprintf("mean +/- %.2f x SE", z)
+  } else if (!is.na(sd)) {
+    l <- m - z * sd; h <- m + z * sd; how <- sprintf("mean +/- %.2f x SD", z)
+  } else if (!is.na(lo) || !is.na(hi)) {
+    l <- if (!is.na(lo)) lo else m; h <- if (!is.na(hi)) hi else m; how <- "bounds from data"
+  } else {
+    l <- h <- m; how <- "point value (no uncertainty in data)"
+  }
+  out <- c(max(l, floor), m, min(h, ceiling))
+  attr(out, "method") <- how
+  out
+}
+
+# CI logger
+log_intrvl <- function(label, iv, units = "") {
+  how <- attr(iv, "method"); if (is.null(how)) how <- "derived"
+  log_msg(sprintf("  %-15s %9.4f | %9.4f | %9.4f %s [%s]",
+  label, iv[1], iv[2], iv[3], units, how))
+}
+
+# Enfore point vector
+.pct_vec <- function(x) { x <- suppressWarnings(as.numeric(x)); x[!is.finite(x)] <- 0; x }
+
+# Find the total coral cover: total cover minus non-coral taxa
+coral_cover <- function(taxon, cvr) {
+  sum(.pct_vec(cvr)[!(as.character(taxon) %in% c(UC_TAXON, SLB_TAXON, CCA_TAXON))])
+}
+
+# Find a taxon's point-vector percent cover
+taxon_pct <- function(taxon, cvr, which) {
+  v <- .pct_vec(cvr)[as.character(taxon) == which]
+  if (length(v)) v[1] else 0
+}
+
+# Find consolidated sediment (remaining fraction after accounting for other substrate categories)
+consolidated_fraction <- function(slb_pct, uc_pct, coral_pct, cca_pct) {
+  pmax(0, (100 - .pct_vec(slb_pct) - .pct_vec(uc_pct) -
+  .pct_vec(coral_pct) - .pct_vec(cca_pct)) / 100)
+}
+
+microbioerosion_rate <- function(consol_frac, rugosity) consol_frac * be_micro_rate * rugosity
+
 coral_icon <- makeIcon(
   iconUrl = here("www", "coral_icon.svg"),
   iconWidth = 40,            # Width in pixels
@@ -169,7 +225,6 @@ bioerosion_data_path <- here("data", "Bioerosion_Rates_Species.xlsx")
 erosion_parrotfish <- read_sheet_safe(bioerosion_data_path, "Parrotfish")
 erosion_urchins    <- read_sheet_safe(bioerosion_data_path, "Urchins")
 erosion_sponges    <- read_sheet_safe(bioerosion_data_path, "Sponges")
-# erosion_rugosity   <- read_sheet_safe(bioerosion_data_path, "Rugosity")
 
 # NCRMP carbonate budget survey data
 df <- read.csv(here("data", "NCRMP_CarbonateBudgets.csv"))
@@ -257,6 +312,95 @@ slr_by_scenario <- lapply(slr_scenarios, function(scn) {
 })
 names(slr_by_scenario) <- slr_scenarios
 slr_by_scenario <- slr_by_scenario[!vapply(slr_by_scenario, is.null, logical(1))]
+
+resolve_observed_bioerosion <- function(sheets, site, subregion, habitat,
+  rug_fallback = NA_real_, baseline_only = FALSE) {
+  if (is.null(sheets) || is.null(site) || !nzchar(site)) return(NULL)
+  reg <- resolve_species_bioerosion(subregion, habitat)
+  sd_tot <- .be_sd_total(bioerosion_stdev_split(subregion, habitat))
+  if (!is.finite(rug_fallback)) rug_fallback <- get_rugosity_intrvl(subregion, habitat)[2]
+
+  prep <- function(x) {
+    if (sheet_is_empty(x)) return(NULL)
+    x <- as.data.frame(x, stringsAsFactors = FALSE)
+    if ("Unique_Site_ID" %in% names(x))
+    x <- x[as.character(x$Unique_Site_ID) %in% site, , drop = FALSE]
+    yrs <- if ("Years_Post_Restoration" %in% names(x))
+    suppressWarnings(as.numeric(x$Years_Post_Restoration)) else rep(NA_real_, nrow(x))
+    yrs[is.na(yrs)] <- -1
+    x$Years_Post_Restoration <- yrs
+    if (baseline_only) x <- x[x$Years_Post_Restoration == -1, , drop = FALSE]
+    if (nrow(x) == 0) NULL else x
+  }
+  pf <- prep(sheets$Parrotfish); ur <- prep(sheets$Urchins)
+  sp <- prep(sheets$Sponges); ru <- prep(sheets$Rugosity)
+  if (is.null(pf) && is.null(ur) && is.null(sp)) return(NULL)
+
+  rows_for <- function(x, yr) {
+    r <- x[x$Years_Post_Restoration == yr, , drop = FALSE]
+    if (nrow(r) == 0 && !baseline_only) # monitoring: nearest year
+    r <- x[x$Years_Post_Restoration ==
+    nearest_value(x$Years_Post_Restoration, yr), , drop = FALSE]
+    r
+  }
+  rug_obs_for <- function(yr) {
+    v <- if (!is.null(ru) && "Rugosity" %in% names(ru))
+    suppressWarnings(as.numeric(ru$Rugosity[ru$Years_Post_Restoration == yr])) else numeric(0)
+    v <- v[is.finite(v)]
+    if (length(v)) v[1] else NA_real_
+  }
+
+  years <- if (baseline_only) -1 else
+  sort(unique(c(pf$Years_Post_Restoration, ur$Years_Post_Restoration,
+  sp$Years_Post_Restoration, ru$Years_Post_Restoration)))
+  unobserved <- character(0)
+  out <- vector("list", length(years))
+
+  for (k in seq_along(years)) {
+    yr <- years[k]
+    rug_obs <- rug_obs_for(yr)
+    rug <- if (is.finite(rug_obs)) rug_obs else rug_fallback
+
+    pf_val <- reg$parrotfish; pf_src <- "parrotfish: regional"
+    if (!is.null(pf)) {
+      r <- rows_for(pf, yr)
+      if ("Life_phase" %in% names(r)) r <- r[!(as.character(r$Life_phase) %in% "JU"), , drop = FALSE]
+      pfr <- compute_parrotfish_erosion(r, erosion_parrotfish)
+      pf_val <- pfr$total; pf_src <- "parrotfish: observed"
+      unobserved <- c(unobserved, pfr$unobserved)
+    }
+    ur_val <- reg$urchin; ur_src <- "urchin: regional"
+    if (!is.null(ur)) {
+      ur_val <- compute_urchin_erosion(rows_for(ur, yr), erosion_urchins); ur_src <- "urchin: observed"
+    }
+    sp_val <- reg$sponge; sp_src <- "sponge: regional (pre-scaled)"
+    if (!is.null(sp)) {
+      sp_val <- compute_sponge_erosion(rows_for(sp, yr), erosion_sponges, rug)
+      sp_src <- sprintf("sponge: observed x rugosity %.3f", rug)
+    }
+    iv <- ci95(.safe0(pf_val) + .safe0(ur_val) + .safe0(sp_val), sd = sd_tot, floor = 0)
+    out[[k]] <- data.frame(
+      Year = yr, parrotfish = .safe0(pf_val), urchin = .safe0(ur_val), sponge = .safe0(sp_val),
+      rugosity = rug, rugosity_obs = rug_obs,
+      total = iv[2], total_lo = iv[1], total_hi = iv[3],
+      src = paste(pf_src, ur_src, sp_src, sep = " | "), stringsAsFactors = FALSE)
+  }
+  res <- do.call(rbind, out)
+  attr(res, "unobserved") <- unique(unobserved)
+  res
+}
+
+site_bioerosion_intrvl <- function(sheets, site, subregion, habitat, rug_intrvl) {
+  tab <- resolve_observed_bioerosion(sheets, site, subregion, habitat,
+  rug_fallback = rug_intrvl[2], baseline_only = TRUE)
+  if (!is.null(tab) && nrow(tab)) {
+    iv <- c(tab$total_lo[1], tab$total[1], tab$total_hi[1])
+    attr(iv, "method") <- paste0(tab$src[1], sprintf("; +/- %.2f x habitat/regional SD", CI_Z))
+  } else {
+    iv <- regional_bioerosion_intrvl(subregion, habitat)
+  }
+  iv
+}
 
 # Given a projection start year and horizon (n_years), return a data.frame of
 # the SLR RATE (mm/yr) for every scenario across the whole simulation range.
@@ -461,12 +605,11 @@ make_species_label <- function(s, split_line = TRUE) {
 }
 
 # Shared y-axis floor rule ----
-# If the data minimum sits above -2, pin the lower limit to -1 (the default
-# floor) so the yellow / red status bands are always visible; otherwise expand
-# to the data minimum.
+# Keep the default -1 floor unless data falls below it; then leave room below the
+# minimum so negative points are not clipped.
 rap_axis_min <- function(data_min) {
   if (!is.finite(data_min)) return(-1)
-  if (data_min > -2) -1 else data_min
+  if (data_min >= -1) -1 else floor(data_min - 0.5)
 }
 
 # Shared y-axis break rule ----
@@ -532,6 +675,22 @@ insert_threshold_crossings <- function(df, xcol = "Year", threshold = 0.5) {
   out <- rbind(out, df[nrow(df), , drop = FALSE])
   rownames(out) <- NULL
   out$ribbon_max <- pmax(threshold, out$RAP)
+  out
+}
+
+# Habitat rugosity interval c(lo, mean, hi).
+# Priority: observed site rugosity (no spread) -> habitat -> subregion -> global.
+# STDEV_RUGOSITY is the magnitude of 1 SD -> 95% = mean +/- 1.96 SD (floor 1).
+get_rugosity_intrvl <- function(subregion, habitat, site_rugosity = NA_real_) {
+  sr <- suppressWarnings(as.numeric(site_rugosity))[1]
+  if (length(sr) && is.finite(sr) && sr >= 1) {
+    out <- c(sr, sr, sr); attr(out, "method") <- "observed site rugosity"; return(out)
+  }
+  src <- .be_subset(subregion, habitat)
+  # Should habitat or region SD be applied to observed data?
+  out <- ci95(mean(src$AVG_RUGOSITY, na.rm = TRUE),
+              sd = mean(src$STDEV_RUGOSITY, na.rm = TRUE), floor = 1)
+  if (is.na(out[2])) { out <- c(1, 1, 1); attr(out, "method") <- "no rugosity data (planar)" }
   out
 }
 
@@ -789,12 +948,9 @@ outplant_mortality_by_size <- function(size, sp) {
       sp <- "Weedy"
     }
   }
-  mort <- mortality_outplant[mortality_outplant$Species == sp, "Mortality"][[1]] / 100 # percent to proportion
-  mort_se <- mortality_outplant[mortality_outplant$Species == sp, "SE"][[1]] / 100
-  mort_lo <- (mort - mort_se)
-  mort_hi <- (mort + mort_se)
 
-  mort_intrvl <- c(mort_lo, mort, mort_hi)
+  rec <- mortality_outplant[mortality_outplant$Species == sp, , drop = FALSE]
+  mort_intrvl <- ci95(rec$Mortality[1] / 100, se = rec$SE[1] / 100, floor = 0, ceiling = 1)
 
   bin <- round(floor(size / 5)) # Determine how many 5-cm bins above the 0-5cm bin this colony's size is
   # Reduce mortality by 5% of the original value for each bin above 0-5cm
@@ -808,7 +964,8 @@ outplant_mortality_by_size <- function(size, sp) {
 assemblage_porosity <- function(cover_df, cover_col) {
   # Empty input -> Mixed-assemblage porosity (proportion), no classification
   if (is.null(cover_df) || nrow(cover_df) == 0) {
-    return(porosity$Porosity[porosity$Assemblage == "Mixed"] / 100)
+    rec <- porosity[porosity$Assemblage == "Mixed", ]
+    return(ci95(rec$Porosity[1] / 100, se = rec$SE[1] / 100, floor = 0, ceiling = 0.99))
   }
   # Collapse any duplicate taxa (repeated .xlsx rows, auto + manual adds) so each
   # taxon contributes a single scalar. Without this step, a taxon matching multiple
@@ -869,37 +1026,49 @@ assemblage_porosity <- function(cover_df, cover_col) {
   if (is.null(por_rec) || nrow(por_rec) == 0) {
     por_rec <- porosity[porosity$Assemblage == "Mixed", ]
   }
-  por <- por_rec[1, "Porosity"]
-  por_se <- por_rec[1, "SE"]
-  por <- por / 100 # proportion
-  por_se <- por_se / 100
-  # Determine 95% confidence interval for the porosity estimate
-  por_lo <- por - (1.96 * por_se)
-  por_hi <- por + (1.96 * por_se)
-  c(por_lo, por, por_hi) # Return the porosity interval as a vector (proportion)
+  # 95% interval: mean +/- 1.96 SE (proportion), within [0, 0.99]
+  ci95(por_rec[1, "Porosity"] / 100, se = por_rec[1, "SE"] / 100, floor = 0, ceiling = 0.99)
 }
 
-baseline_bioerosion_RAP <- function(bg_df, site_area, uc_pct, be_micro_rate, macrobioerosion, bp_intrvl,
-                                    be_sd_lo = NA_real_, be_sd_hi = NA_real_) {
-    # Apply bioerosion to baseline growth df:
-    bg_df$consol_area_orig <- site_area - (site_area * uc_pct / 100) - (site_area * bg_df$pct_cvr_orig / 100)
-    bg_df$microbioerosion  <- (bg_df$consol_area_orig / site_area) * be_micro_rate # Multiply the general microbioerosion rate by the proportion of available consolidated sediment
-    bg_df$carb_budg_orig   <- bg_df$carb_budg_orig - bg_df$microbioerosion - macrobioerosion
-    bg_df$RAP_orig         <- bg_df$carb_budg_orig / 2.9 / (1 - bp_intrvl[2])
+rap_from_budget <- function(budget, porosity) {
+  budget / 2.9 / (1 - porosity)
+}
 
-    # Bounded RAP. min = low calcification + HIGH erosion (macro + +1 SD);
-    # max = high calcification + LOW erosion (macro + -1 SD). When bounds/SDs
-    # are unavailable the min/max columns mirror the mean.
-    if ("carb_budg_orig_min" %in% names(bg_df) && "carb_budg_orig_max" %in% names(bg_df)) {
-      macro_hi <- macrobioerosion + (if (is.finite(be_sd_hi)) be_sd_hi else 0)
-      macro_lo <- macrobioerosion + (if (is.finite(be_sd_lo)) be_sd_lo else 0)
-      bg_df$carb_budg_orig_min <- bg_df$carb_budg_orig_min - bg_df$microbioerosion - macro_hi
-      bg_df$carb_budg_orig_max <- bg_df$carb_budg_orig_max - bg_df$microbioerosion - macro_lo
-      bg_df$RAP_orig_min <- bg_df$carb_budg_orig_min / 2.9 / (1 - bp_intrvl[1])
-      bg_df$RAP_orig_max <- bg_df$carb_budg_orig_max / 2.9 / (1 - bp_intrvl[3])
+rap_from_budget_bounds <- function(budget_min, budget_max, porosity_interval) {
+  p_lo <- porosity_interval[1]; p_hi <- porosity_interval[3]
+  list(
+    min = pmin(rap_from_budget(budget_min, p_lo), rap_from_budget(budget_min, p_hi)),
+    max = pmax(rap_from_budget(budget_max, p_lo), rap_from_budget(budget_max, p_hi))
+  )
+}
+
+# Applies micro + macro bioerosion to the baseline growth series.
+# Consolidated substrate = competable (site - SLB) - UC - coral - CCA.
+# macro_intrvl, bp_intrvl, rug_intrvl are c(lo, mean, hi) 95% intervals.
+baseline_bioerosion_RAP <- function(bg_df, site_area, uc_pct, slb_pct,
+                                    macro_intrvl, bp_intrvl, rug_intrvl) {
+  cca <- if (!is.null(bg_df$pct_cca_orig)) bg_df$pct_cca_orig else 0
+  cf  <- function(cvr) consolidated_fraction(slb_pct, uc_pct, cvr, cca)
+  
+  bg_df$consol_area_orig <- cf(bg_df$pct_cvr_orig) * site_area
+  bg_df$microbioerosion <- microbioerosion_rate(cf(bg_df$pct_cvr_orig), rug_intrvl[2])
+  bg_df$carb_budg_orig <- bg_df$carb_budg_orig - bg_df$microbioerosion - macro_intrvl[2]
+  bg_df$RAP_orig <- rap_from_budget(bg_df$carb_budg_orig, bp_intrvl[2])
+
+    if (all(c("carb_budg_orig_min", "carb_budg_orig_max") %in% names(bg_df))) {
+      # Low-cover band exposes more substrate and pairs with high rugosity and
+      # high macro (-> budget minimum); vice versa for the maximum.
+      cvr_lo <- if (!is.null(bg_df$pct_cvr_orig_min)) bg_df$pct_cvr_orig_min else bg_df$pct_cvr_orig
+      cvr_hi <- if (!is.null(bg_df$pct_cvr_orig_max)) bg_df$pct_cvr_orig_max else bg_df$pct_cvr_orig
+      bg_df$microbioerosion_hi <- microbioerosion_rate(cf(cvr_lo), rug_intrvl[3])
+      bg_df$microbioerosion_lo <- microbioerosion_rate(cf(cvr_hi), rug_intrvl[1])
+      bg_df$carb_budg_orig_min <- bg_df$carb_budg_orig_min - bg_df$microbioerosion_hi - macro_intrvl[3]
+      bg_df$carb_budg_orig_max <- bg_df$carb_budg_orig_max - bg_df$microbioerosion_lo - macro_intrvl[1]
+      rb <- rap_from_budget_bounds(bg_df$carb_budg_orig_min, bg_df$carb_budg_orig_max, bp_intrvl)
+      bg_df$RAP_orig_min <- rb$min
+      bg_df$RAP_orig_max <- rb$max
     }
-
-    bg_df
+  bg_df
 }
 
 # ----------------------------------------------------------------------------
@@ -913,7 +1082,7 @@ baseline_bioerosion_RAP <- function(bg_df, site_area, uc_pct, be_micro_rate, mac
 # plus the final colony count and final area.
 #
 # UNITS NOTE: `carb_accr` is a whole-patch flux (kg CaCO3/yr). RAP normalizes it to
-# a per-m2 basis by dividing by site_area before the /2.9/(1-por) conversion.
+# a per-m2 basis by dividing by site_area before converting the net budget to RAP.
 # ----------------------------------------------------------------------------
 simulate_growth <- function(group, subregion, species, colony_count, colony_diam, duration,
                             site_area, uc_pct, macrobioerosion,
@@ -1009,9 +1178,13 @@ simulate_growth <- function(group, subregion, species, colony_count, colony_diam
 
   # Per-species calcification-rate bounds (kg CaCO3/m2/yr). NA-safe: when
   # unavailable, min/max budget columns mirror the average.
-  cr_bounds   <- calc_rate_bounds(species)
-  calc_rate_lo     <- cr_bounds[1]
-  calc_rate_hi     <- cr_bounds[2]
+  cr_bounds    <- calc_rate_bounds(species)
+  calc_rate_lo <- cr_bounds[1]
+  calc_rate_hi <- cr_bounds[2]
+  if (check_sanity) {
+    log_msg("\t", str_pad("Calcification rate bounds:", width = 32, side = "right"),
+            sprintf("  %.3f | %.3f kg/m2/yr  [bounds from data]", calc_rate_lo, calc_rate_hi))
+  }
 
   out_df     <- data.frame()
   out_df_min <- data.frame()
@@ -1090,9 +1263,10 @@ simulate_growth <- function(group, subregion, species, colony_count, colony_diam
         # Apply species-specific dieoff proportion to the colony count:
         bleaching <- TRUE
         # Apply lower bound (more intense impact) to get high bleaching dieoff interval
-        bleach_dieoff_hi <- round(colony_count_thisrun * (sp_dhw_loss_lo * sp_dhw_mortality))
-        bleach_dieoff_lo <- round(colony_count_thisrun * (sp_dhw_loss_hi * sp_dhw_mortality))
-        bleach_dieoff    <- round(colony_count_thisrun * (sp_dhw_loss    * sp_dhw_mortality))
+        # loss_lo = more severe -> applied to the LOW band (and vice versa)
+        bleach_dieoff_hi <- round(colony_count_thisrun_lo * (sp_dhw_loss_lo * sp_dhw_mortality))
+        bleach_dieoff_lo <- round(colony_count_thisrun_hi * (sp_dhw_loss_hi * sp_dhw_mortality))
+        bleach_dieoff    <- round(colony_count_thisrun    * (sp_dhw_loss    * sp_dhw_mortality))
 
         # if (check_sanity && bleaching_frequency != 5) {
         #   bleach_dieoff <- round(colony_count_thisrun * (sp_dhw_loss * sp_dhw_mortality))
@@ -1105,9 +1279,9 @@ simulate_growth <- function(group, subregion, species, colony_count, colony_diam
         # }
         last_bleach_year <- i
         # Higher (less severe) DHW interval -> lower dieoff interval -> higher count interval.
-        colony_count_thisrun_hi <- colony_count_thisrun - bleach_dieoff_lo
-        colony_count_thisrun_lo <- colony_count_thisrun - bleach_dieoff_hi
-        colony_count_thisrun    <- colony_count_thisrun - bleach_dieoff
+        colony_count_thisrun_hi <- colony_count_thisrun_hi - bleach_dieoff_lo
+        colony_count_thisrun_lo <- colony_count_thisrun_lo - bleach_dieoff_hi
+        colony_count_thisrun    <- colony_count_thisrun    - bleach_dieoff
 
     }
 
@@ -1235,15 +1409,20 @@ simulate_growth <- function(group, subregion, species, colony_count, colony_diam
        df_min = out_df_min, df_max = out_df_max)
 }
 
+
+# Habitat -> subregion -> global fallback, shared by every bioerosion and
+# rugosity lookup. SUB_REGION holds full subregion names.
+.be_subset <- function(subregion, habitat) {
+  be_sub <- bioerosion[bioerosion$SUB_REGION %in% subregion, , drop = FALSE]
+  be_hab <- be_sub[be_sub$HABITAT_TYPE %in% habitat, , drop = FALSE]
+  if (nrow(be_hab)) be_hab else if (nrow(be_sub)) be_sub else bioerosion
+}
+
 # Resolve habitat-specific macrobioerosion ----
 # (kg CaCO3/m2/yr)
 resolve_regional_bioerosion <- function(subregion, habitat) {
-  be_sub <- bioerosion[bioerosion$SUB_REGION == subregion, ]
-  be_hab <- be_sub[be_sub$HABITAT_TYPE == habitat, ]
-  be_pfish  <- if (nrow(be_hab)) be_hab$AVG_PARROTFISH[1] else 0
-  be_urchin <- if (nrow(be_hab)) be_hab$AVG_URCHIN[1] else 0
-  be_sponge  <- if (nrow(be_hab)) be_hab$AVG_MACROBIOEROSION[1] else 0
-  sum(be_pfish, be_urchin, be_sponge, na.rm = TRUE)
+  r <- resolve_species_bioerosion(subregion, habitat)
+  r$parrotfish + r$urchin + r$sponge
 }
 
 # Resolve habitat-specific bioerosion, split by taxon type ----
@@ -1251,12 +1430,11 @@ resolve_regional_bioerosion <- function(subregion, habitat) {
 # can fall back per-taxon-type when a given observed sheet is empty. Sponge maps
 # to the regional macrobioerosion term.
 resolve_species_bioerosion <- function(subregion, habitat) {
-  be_sub <- bioerosion[bioerosion$SUB_REGION == subregion, ]
-  be_hab <- be_sub[be_sub$HABITAT_TYPE == habitat, ]
+  src <- .be_subset(subregion, habitat)
   list(
-    parrotfish = if (nrow(be_hab)) .safe0(be_hab$AVG_PARROTFISH[1]) else 0,
-    urchin     = if (nrow(be_hab)) .safe0(be_hab$AVG_URCHIN[1]) else 0,
-    sponge     = if (nrow(be_hab)) .safe0(be_hab$AVG_MACROBIOEROSION[1]) else 0
+    parrotfish = .safe0(mean(src$AVG_PARROTFISH, na.rm = TRUE)),
+    urchin = .safe0(mean(src$AVG_URCHIN, na.rm = TRUE)),
+    sponge = .safe0(mean(src$AVG_MACROBIOEROSION, na.rm = TRUE))
   )
 }
 
@@ -1271,8 +1449,8 @@ be_micro_rate <- 0.24
 calc_uncert_available <- all(c("lower_bound", "upper_bound") %in% names(calc_rates)) &&
   any(is.finite(suppressWarnings(as.numeric(calc_rates[["lower_bound"]])))) &&
   any(is.finite(suppressWarnings(as.numeric(calc_rates[["upper_bound"]]))))
-
 # Bioerosion STDEV columns present + non-empty?
+
 bioerosion_uncert_available <- all(
   c("STDEV_PARROTFISH", "STDEV_URCHIN", "STDEV_MACROBIOEROSION") %in% names(bioerosion)
 ) && any(is.finite(suppressWarnings(as.numeric(bioerosion$STDEV_MACROBIOEROSION))))
@@ -1290,51 +1468,57 @@ calc_rate_bounds <- function(species) {
   c(lo, hi)
 }
 
-# +/-1 STDEV bioerosion band (kg CaCO3/m2/yr) for a subregion/habitat.
-# Returns c(minus1sd_total, plus1sd_total) added to the AVG macrobioerosion.
-# NA when unavailable.
-bioerosion_stdev <- function(subregion, habitat) {
-  if (!bioerosion_uncert_available) {
-    return(c(NA_real_, NA_real_))
-  }
-  be_sub <- bioerosion[bioerosion$SUB_REGION == subregion, ]
-  be_hab <- be_sub[be_sub$HABITAT_TYPE == habitat, ]
-  if (nrow(be_hab) == 0) return(c(NA_real_, NA_real_))
-  sd_p <- .safe0(be_hab$STDEV_PARROTFISH[1])
-  sd_u <- .safe0(be_hab$STDEV_URCHIN[1])
-  sd_m <- .safe0(be_hab$STDEV_MACROBIOEROSION[1])
-  sd_tot <- sd_p + sd_u + sd_m
-  c(-sd_tot, sd_tot)
+# Per-taxon habitat/regional SDs (magnitude of 1 SD). NA when unavailable.
+bioerosion_stdev_split <- function(subregion, habitat) {
+  if (!bioerosion_uncert_available)
+    return(list(parrotfish = NA_real_, urchin = NA_real_, sponge = NA_real_))
+  src <- .be_subset(subregion, habitat)
+  list(parrotfish = mean(src$STDEV_PARROTFISH,      na.rm = TRUE),
+       urchin     = mean(src$STDEV_URCHIN,          na.rm = TRUE),
+       sponge     = mean(src$STDEV_MACROBIOEROSION, na.rm = TRUE))
 }
+
+.be_sd_total <- function(s) {
+  v <- unlist(s); v <- v[is.finite(v)]
+  if (length(v)) sqrt(sum(v^2)) else NA_real_
+}
+
+regional_bioerosion_intrvl <- function(subregion, habitat) {
+  ci95(resolve_regional_bioerosion(subregion, habitat),
+  sd = .be_sd_total(bioerosion_stdev_split(subregion, habitat)), floor = 0)
+}
+
+local({
+miss <- setdiff(unname(subregion_labels), unique(bioerosion$SUB_REGION))
+if (length(miss)) warning("No regional bioerosion record for: ", paste(miss, collapse = ", "),
+" (global mean will be used).")
+})
 
 # Baseline-only original growth ----
 # Thin wrapper over simulate_growth: loops the selected species (originals
-# only) and sums the per-year RAP + % cover + budget. Porosity from the
-# baseline assemblage.
+# only) and sums per-year % cover + budget. Applies the same competable-area
+# cap (site - SLB) and CCA overgrowth rule as run_restoration_model, so this
+# series matches the restoration model's originals-only counterfactual.
 run_baseline_growth <- function(subregion, site_area, uc_pct, sim_duration,
                                 bleaching_severity, bleaching_frequency,
-                                baseline_cover_df, progress_cb = NULL) {
-
+                                baseline_cover_df, slb_pct = 0, progress_cb = NULL) {
   n <- sim_duration + 1
-  total_rap  <- rep(0, n)
-  total_cvr  <- rep(0, n)
-  total_cvr_min  <- rep(0, n)
-  total_cvr_max  <- rep(0, n)
-  total_budg <- rep(0, n)
-  total_budg_min <- rep(0, n)
-  total_budg_max <- rep(0, n)
-  end_cover_by_species <- numeric(0)  # per-species end-of-duration cover (%)
-  # Per-species yearly colony counts (mean/lo/hi) + capped-free cover for the
-  # baseline (originals-only) run. Mirrors run_restoration_model's pop_series so
-  # the save handler can write baseline yearly counts + diversity.
+  slb_pct <- min(max(.safe0(slb_pct), 0), 100)
+  competable_area <- site_area * (1 - slb_pct / 100)
+
+  coral_area <- rep(0, n); coral_area_lo <- rep(0, n); coral_area_hi <- rep(0, n)
+  coral_budg <- rep(0, n); coral_budg_min <- rep(0, n); coral_budg_max <- rep(0, n)
+  cca_grown_area <- rep(0, n) # CCA soft ceiling (m2)
+  cca_flux <- rep(0, n) # CCA calcification over grown area (kg CaCO3/yr)
+  sp_area_by_sp <- list() # per-species mean area (m2)
+  end_cover_by_species <- numeric(0)
   pop_series <- list()
   cover_by_species_yearly <- list()
 
   log_msg(str_pad(" Baseline assemblage growth simulation ", side = "both", width = 90, pad = "="), "\n\n")
-  # print(baseline_cover_df)
 
   for (row_i in seq_len(nrow(baseline_cover_df))) {
-    species        <- baseline_cover_df$taxon[row_i]
+    species <- baseline_cover_df$taxon[row_i]
     current_sp_pct <- baseline_cover_df$current_cvr_pct[row_i]
     if (is.na(current_sp_pct) || current_sp_pct <= 0) next
 
@@ -1354,31 +1538,27 @@ run_baseline_growth <- function(subregion, site_area, uc_pct, sim_duration,
     }
 
     sim <- simulate_growth(group = "original", subregion = subregion, species = species,
-                           colony_count = orig_colonies,
-                           colony_diam = sp_diam, duration = n,
-                           site_area = site_area, uc_pct = uc_pct,
-                           bleaching_severity = bleaching_severity,
-                           bleaching_frequency = bleaching_frequency,
-                           check_sanity = TRUE)
+                          colony_count = orig_colonies,
+                          colony_diam = sp_diam, duration = n,
+                          site_area = site_area, uc_pct = uc_pct,
+                          bleaching_severity = bleaching_severity,
+                          bleaching_frequency = bleaching_frequency,
+                          check_sanity = TRUE)
 
-    #total_rap  <- total_rap  + sim$df$RAP
-    total_cvr      <- total_cvr      + sim$df$pct_cvr
-    total_cvr_min  <- total_cvr_min  + sim$df_min$pct_cvr
-    total_cvr_max  <- total_cvr_max  + sim$df_max$pct_cvr
-    total_budg     <- total_budg     + sim$df$carb_budg
-    total_budg_min <- total_budg_min + sim$df_min$carb_budg
-    total_budg_max <- total_budg_max + sim$df_max$carb_budg
-    # Per-species end-of-duration cover (last simulated year). CCA's pct_cvr is
-    # forced to 0 inside simulate_growth (excluded from coral cover), so recover
-    # its cover from grown AREA instead; corals use pct_cvr as before.
-    prev <- if (species %in% names(end_cover_by_species)) end_cover_by_species[[species]] else 0
-    end_val <- if (str_detect(species, "algae")) {
-      (sim$df$area[nrow(sim$df)] / site_area) * 100
+    if (str_detect(species, "algae")) {
+      cca_grown_area <- cca_grown_area + sim$df$area
+      cca_flux       <- cca_flux       + sim$df$carb_accr
     } else {
-      sim$df$pct_cvr[nrow(sim$df)]
+      coral_area     <- coral_area     + sim$df$area
+      coral_area_lo  <- coral_area_lo  + sim$df_min$area
+      coral_area_hi  <- coral_area_hi  + sim$df_max$area
+      coral_budg     <- coral_budg     + sim$df$carb_budg
+      coral_budg_min <- coral_budg_min + sim$df_min$carb_budg
+      coral_budg_max <- coral_budg_max + sim$df_max$carb_budg
     }
-    end_cover_by_species[species] <- prev + end_val
-
+    sp_area_by_sp[[species]] <-
+      (if (is.null(sp_area_by_sp[[species]])) 0 else sp_area_by_sp[[species]]) + sim$df$area
+      
     # Per-species yearly counts (baseline populations only; no outplants here).
     if (is.null(pop_series[[species]])) {
       pop_series[[species]] <- list(
@@ -1391,26 +1571,43 @@ run_baseline_growth <- function(subregion, site_area, uc_pct, sim_duration,
     pop_series[[species]]$baseline$lo   <- pop_series[[species]]$baseline$lo   + sim$df_min$colony_count
     pop_series[[species]]$baseline$hi   <- pop_series[[species]]$baseline$hi   + sim$df_max$colony_count
     pop_series[[species]]$area_baseline <- pop_series[[species]]$area_baseline + sim$df$area
+  }
 
-    # Per-year cover (% of site). CCA from area (its pct_cvr is zeroed); corals
-    # from pct_cvr. No overgrowth cap in the baseline-only path.
-    cover_by_species_yearly[[species]] <-
-      (if (is.null(cover_by_species_yearly[[species]])) 0 else cover_by_species_yearly[[species]]) +
-      (if (str_detect(species, "algae")) (sim$df$area / site_area) * 100 else sim$df$pct_cvr)
+  cap_factor <- function(a) ifelse(a > competable_area & a > 0, competable_area / a, 1)
+  f_mean <- cap_factor(coral_area)
+  f_lo <- cap_factor(coral_area_lo)
+  f_hi <- cap_factor(coral_area_hi)
+  if (any(f_mean < 1)) {
+    log_msg(sprintf("Baseline coral reached the competable cap (%.1f%% of site) at year %d; capping.",
+    100 - slb_pct, which(f_mean < 1)[1] - 1))
+  }
+  cca_area_yr <- pmin(cca_grown_area, pmax(0, competable_area - coral_area * f_mean))
+  cca_share <- ifelse(cca_grown_area > 0, cca_area_yr / cca_grown_area, 0)
+  cca_budg <- (cca_flux * cca_share) / site_area
+
+  for (sp_nm in names(sp_area_by_sp)) {
+    a <- sp_area_by_sp[[sp_nm]]
+    cover_by_species_yearly[[sp_nm]] <- if (str_detect(sp_nm, "algae")) {
+    a * cca_share / site_area * 100
+    } else {
+    a * f_mean / site_area * 100
+    }
+    end_cover_by_species[sp_nm] <- cover_by_species_yearly[[sp_nm]][n]
   }
 
   log_msg(str_pad(" Baseline growth simulation complete ", side = "both", width = 90, pad = "="), "\n")
 
-  df <- data.frame(Year = 0:sim_duration, #RAP_orig = total_rap,
-             pct_cvr_orig = total_cvr,
-             pct_cvr_orig_min = total_cvr_min,
-             pct_cvr_orig_max = total_cvr_max,
-             carb_budg_orig = total_budg,
-             carb_budg_orig_min = total_budg_min,
-             carb_budg_orig_max = total_budg_max)
-  attr(df, "end_cover_by_species")      <- end_cover_by_species
-  attr(df, "pop_series")                <- pop_series
-  attr(df, "cover_by_species_yearly")   <- cover_by_species_yearly
+  df <- data.frame(Year = 0:sim_duration,
+  pct_cvr_orig = coral_area * f_mean / site_area * 100,
+  pct_cvr_orig_min = coral_area_lo * f_lo / site_area * 100,
+  pct_cvr_orig_max = coral_area_hi * f_hi / site_area * 100,
+  pct_cca_orig = cca_area_yr / site_area * 100,
+  carb_budg_orig = coral_budg * f_mean + cca_budg,
+  carb_budg_orig_min = coral_budg_min * f_lo + cca_budg,
+  carb_budg_orig_max = coral_budg_max * f_hi + cca_budg)
+  attr(df, "end_cover_by_species") <- end_cover_by_species
+  attr(df, "pop_series") <- pop_series
+  attr(df, "cover_by_species_yearly") <- cover_by_species_yearly
   df
 }
 
@@ -1431,7 +1628,8 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
                                   sim_duration, rest_horizon,
                                   bleaching_severity, bleaching_frequency,
                                   target_cover_df, extra_years_df = NULL,
-                                  slb_pct = 0, progress_cb = NULL) {
+                                  slb_pct = 0, progress_cb = NULL,
+                                  rug_intrvl = NULL, macro_intrvl = NULL) {
 
   # ---- Reserved space: Stable living benthos (SLB) ----
   # SLB is permanently reserved and never grown. The competable area that all
@@ -1470,20 +1668,14 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
   log_msg(str_pad(" Restoration scenario simulation ", side = "both", width = 90, pad = "="), "\n\n")
   # print(subset(target_cover_df, target_cvr_pct - target_cover_df$current_cvr_pct > 0))
 
-  # Subregion/habitat-specific non-microbioerosion + generalized microbioerosion
-  macrobioerosion <- resolve_regional_bioerosion(subregion, habitat)
-  be_micro_rate   <- 0.24 # kg CaCO3/m2 consolidated substrate/yr
-
-  # Assign porosity by target assemblage (drives total/restored RAP).
-  por_intrvl <- assemblage_porosity(target_cover_df, "target_cvr_pct")
-  # Baseline-assemblage porosity (drives RAP_orig) so the originals' curve is
-  # independent of the restoration target and matches baseline_growth().
-  base_por_intrvl <- assemblage_porosity(
-    data.frame(taxon = target_cover_df$taxon,
-               current_cvr_pct = target_cover_df$current_cvr_pct,
-               stringsAsFactors = FALSE),
-    "current_cvr_pct"
-  )
+    # Rugosity + macrobioerosion intervals c(lo, mean, hi), 95%. Site-resolved
+  # by the caller when available; habitat/regional otherwise.
+  if (is.null(rug_intrvl))   rug_intrvl   <- get_rugosity_intrvl(subregion, habitat)
+  if (is.null(macro_intrvl)) macro_intrvl <- regional_bioerosion_intrvl(subregion, habitat)
+  macro_lo        <- macro_intrvl[1]
+  macrobioerosion <- macro_intrvl[2]
+  macro_hi        <- macro_intrvl[3]
+  be_micro_rate   <- 0.24 # kg CaCO3/m2 consolidated substrate/yr (point value)
 
   n <- sim_duration + 1
 
@@ -1579,9 +1771,13 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
     od <- orig_list[[1]] # original df
     area_orig       <- area_orig       + od$area
     calc_accr_orig  <- calc_accr_orig  + od$carb_accr
-    carb_budg_orig  <- carb_budg_orig  + od$carb_budg
-    carb_budg_orig_min <- carb_budg_orig_min + orig_list$df_min$carb_budg
-    carb_budg_orig_max <- carb_budg_orig_max + orig_list$df_max$carb_budg
+    # CCA calcification is added later from its UNCOVERED area (CCA block);
+    # adding its grown-area budget here as well would count it twice.
+    if (!str_detect(species, "algae")) {
+      carb_budg_orig     <- carb_budg_orig     + od$carb_budg
+      carb_budg_orig_min <- carb_budg_orig_min + orig_list$df_min$carb_budg
+      carb_budg_orig_max <- carb_budg_orig_max + orig_list$df_max$carb_budg
+    }
     # RAP_orig        <- RAP_orig        + od$RAP
     pct_cvr_orig    <- pct_cvr_orig    + od$pct_cvr
 
@@ -1896,6 +2092,8 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
   budget_df <- data.frame(
     area_orig = area_orig, calc_accr_orig = calc_accr_orig,
     carb_budg_orig = carb_budg_orig,
+    carb_budg_orig_min = carb_budg_orig_min,
+    carb_budg_orig_max = carb_budg_orig_max,
     pct_cvr_orig = pct_cvr_orig,
     area_new = area_new, calc_accr_new = calc_accr_new,
     carb_budg_new = carb_budg_new,
@@ -1941,11 +2139,18 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
       cap_pct, cap_year[1] - 1))
   }
 
-  # Apply cap factors (mean to mean, bound factors to bounds).
-  budget_df$carb_budg_orig  <- budget_df$carb_budg_orig  * f_mean
+  # Apply cap factors (mean to mean, bound factors to bounds). Scenario totals
+  # use the combined-coral factor; the originals-only counterfactual uses its
+  # own factor (original coral alone vs. the competable area).
+  f_orig_mean <- cap_factor(coral_area_orig)
+  f_orig_lo   <- cap_factor(coral_area_orig_lo)
+  f_orig_hi   <- cap_factor(coral_area_orig_hi)
+  budget_df$carb_budg_orig     <- budget_df$carb_budg_orig     * f_orig_mean
+  budget_df$carb_budg_orig_min <- budget_df$carb_budg_orig_min * f_orig_lo
+  budget_df$carb_budg_orig_max <- budget_df$carb_budg_orig_max * f_orig_hi
+  budget_df$pct_cvr_orig       <- budget_df$pct_cvr_orig       * f_orig_mean
   budget_df$carb_budg_new   <- budget_df$carb_budg_new   * f_mean
   budget_df$carb_budg_total <- budget_df$carb_budg_total * f_mean
-  budget_df$pct_cvr_orig    <- budget_df$pct_cvr_orig    * f_mean
   budget_df$pct_cvr_new     <- budget_df$pct_cvr_new     * f_mean
   budget_df$pct_cvr_total   <- budget_df$pct_cvr_total   * f_mean
   budget_df$pct_cvr_total_min   <- budget_df$pct_cvr_total_min   * f_lo
@@ -1968,41 +2173,43 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
 
   # ---- CCA (growing, overgrowable) + per-step microbioerosion ----
   # CCA grows (Phase 0) up to a per-year soft maximum = its grown area. Coral
-  # may overgrow CCA (and UC). The uncovered CCA area each year is the smaller
-  # of (grown CCA area) and (space left after coral). CCA calcifies over that
-  # uncovered area. Microbioerosion is recomputed from remaining UC area.
-  # All space terms are bounded by competable_area (SLB is reserved).
-  uc_area0  <- site_area * uc_pct / 100
-  cca_rows  <- target_cover_df[str_detect(target_cover_df$taxon, "algae"), , drop = FALSE]
-
-  be_sd <- bioerosion_stdev(subregion, habitat)
-  macro_hi <- macrobioerosion + (if (is.finite(be_sd[2])) be_sd[2] else 0)
-  macro_lo <- macrobioerosion + (if (is.finite(be_sd[1])) be_sd[1] else 0)
-
-  # Space available to CCA + UC after coral: competable area minus capped coral.
-  # (capped_coral_mean never exceeds competable_area by construction.)
-  noncoral_area <- pmax(0, competable_area - capped_coral_mean)
-
-  # CCA soft ceiling: the grown CCA area per year (0 when no CCA present).
+  # may overgrow CCA (and UC). Uncovered CCA = min(grown CCA, competable area
+  # left after coral). Microbioerosion acts on the remaining CONSOLIDATED
+  # substrate: competable (site - SLB) - UC - coral - uncovered CCA.
+  uc_area0    <- site_area * uc_pct / 100
+  cca_rows    <- target_cover_df[str_detect(target_cover_df$taxon, "algae"), , drop = FALSE]
   cca_ceiling <- if (is.null(cca_grown_area)) rep(0, n) else cca_grown_area
-  # Uncovered CCA = min(grown CCA, space left after coral).
-  cca_area_yr <- pmin(cca_ceiling, noncoral_area)
-  # Remaining UC after coral + uncovered CCA.
-  uc_area_yr  <- pmax(0, noncoral_area - cca_area_yr)
 
-  budget_df$microbioerosion <- (uc_area_yr / site_area) * be_micro_rate
+  capped_coral_orig <- coral_area_orig * f_orig_mean
+  cca_area_yr <- pmin(cca_ceiling, pmax(0, competable_area - capped_coral_mean)) # scenario
+  cca_area_orig_yr <- pmin(cca_ceiling, pmax(0, competable_area - capped_coral_orig)) # originals only
+
+  consol_area <- function(coral_area, cca_area) pmax(0, competable_area - uc_area0 - coral_area - cca_area)
+  micro <- function(coral_area, cca_area, rug) (consol_area(coral_area, cca_area) / site_area) * be_micro_rate * rug
+
+  budget_df$consol_area_total <- consol_area(capped_coral_mean, cca_area_yr)
+  budget_df$microbioerosion <- micro(capped_coral_mean, cca_area_yr, rug_intrvl[2])
+  budget_df$microbioerosion_hi <- micro(coral_area_lo * f_lo, cca_area_yr, rug_intrvl[3])
+  budget_df$microbioerosion_lo <- micro(coral_area_hi * f_hi, cca_area_yr, rug_intrvl[1])
+
+  budget_df$consol_area_orig <- consol_area(capped_coral_orig, cca_area_orig_yr)
+  budget_df$microbioerosion_orig <- micro(capped_coral_orig, cca_area_orig_yr, rug_intrvl[2])
+  budget_df$microbioerosion_orig_hi <- micro(coral_area_orig_lo * f_orig_lo, cca_area_orig_yr, rug_intrvl[3])
+  budget_df$microbioerosion_orig_lo <- micro(coral_area_orig_hi * f_orig_hi, cca_area_orig_yr, rug_intrvl[1])
 
   # CCA calcification over the uncovered (overgrowth-limited) grown CCA area.
   if (nrow(cca_rows)) {
     cca_sp   <- cca_rows$taxon[1]
     cca_rate <- calc_rates$rate[calc_rates$Taxon == cca_sp]
     cca_rate <- if (length(cca_rate) && is.finite(cca_rate[1])) cca_rate[1] else 0
-    cca_budg <- (cca_area_yr * cca_rate) / site_area
+    cca_budg      <- (cca_area_yr      * cca_rate) / site_area
+    cca_budg_orig <- (cca_area_orig_yr * cca_rate) / site_area
     budget_df$carb_budg_total     <- budget_df$carb_budg_total     + cca_budg
-    budget_df$carb_budg_orig      <- budget_df$carb_budg_orig      + cca_budg
     budget_df$carb_budg_total_min <- budget_df$carb_budg_total_min + cca_budg
     budget_df$carb_budg_total_max <- budget_df$carb_budg_total_max + cca_budg
-
+    budget_df$carb_budg_orig      <- budget_df$carb_budg_orig      + cca_budg_orig
+    budget_df$carb_budg_orig_min  <- budget_df$carb_budg_orig_min  + cca_budg_orig
+    budget_df$carb_budg_orig_max  <- budget_df$carb_budg_orig_max  + cca_budg_orig
     # Report CCA final cover as the uncovered CCA area at the final year.
     end_cover_by_species[cca_sp] <- (cca_area_yr[n] / site_area) * 100
   }
@@ -2012,20 +2219,34 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
 
   por_intrvl <- assemblage_porosity(target_cover_df, "target_cvr_pct")
 
+  base_por_intrvl <- assemblage_porosity(
+    data.frame(taxon = target_cover_df$taxon,
+    current_cvr_pct = target_cover_df$current_cvr_pct,
+    stringsAsFactors = FALSE),
+    "current_cvr_pct"
+  )
+  log_intrvl("Porosity (target):", por_intrvl)
+  log_intrvl("Porosity (baseline):", base_por_intrvl)
   # Net budgets: subtract per-year micro + macro bioerosion.
   budget_df$carb_budg_total <- budget_df$carb_budg_total - budget_df$microbioerosion - macrobioerosion
-  budget_df$RAP_total       <- budget_df$carb_budg_total / 2.9 / (1 - por_intrvl[2])
-  budget_df$carb_budg_total_min <- budget_df$carb_budg_total_min - budget_df$microbioerosion - macro_hi
-  budget_df$carb_budg_total_max <- budget_df$carb_budg_total_max - budget_df$microbioerosion - macro_lo
-  budget_df$RAP_total_min <- budget_df$carb_budg_total_min / 2.9 / (1 - por_intrvl[1])
-  budget_df$RAP_total_max <- budget_df$carb_budg_total_max / 2.9 / (1 - por_intrvl[3])
+  budget_df$RAP_total       <- rap_from_budget(budget_df$carb_budg_total, por_intrvl[2])
+  budget_df$carb_budg_total_min <- budget_df$carb_budg_total_min - budget_df$microbioerosion_hi - macro_hi
+  budget_df$carb_budg_total_max <- budget_df$carb_budg_total_max - budget_df$microbioerosion_lo - macro_lo
+  total_rap_bounds <- rap_from_budget_bounds(
+    budget_df$carb_budg_total_min, budget_df$carb_budg_total_max, por_intrvl
+  )
+  budget_df$RAP_total_min <- total_rap_bounds$min
+  budget_df$RAP_total_max <- total_rap_bounds$max
 
-  budget_df$carb_budg_orig <- budget_df$carb_budg_orig - budget_df$microbioerosion - macrobioerosion
-  budget_df$RAP_orig       <- budget_df$carb_budg_orig / 2.9 / (1 - base_por_intrvl[2])
-  budget_df$carb_budg_orig_min <- budget_df$carb_budg_orig_min - budget_df$microbioerosion - macro_hi
-  budget_df$carb_budg_orig_max <- budget_df$carb_budg_orig_max - budget_df$microbioerosion - macro_lo
-  budget_df$RAP_orig_min <- budget_df$carb_budg_orig_min / 2.9 / (1 - base_por_intrvl[1])
-  budget_df$RAP_orig_max <- budget_df$carb_budg_orig_max / 2.9 / (1 - base_por_intrvl[3])
+  budget_df$carb_budg_orig     <- budget_df$carb_budg_orig     - budget_df$microbioerosion_orig    - macrobioerosion
+  budget_df$RAP_orig           <- rap_from_budget(budget_df$carb_budg_orig, base_por_intrvl[2])
+  budget_df$carb_budg_orig_min <- budget_df$carb_budg_orig_min - budget_df$microbioerosion_orig_hi - macro_hi
+  budget_df$carb_budg_orig_max <- budget_df$carb_budg_orig_max - budget_df$microbioerosion_orig_lo - macro_lo
+  orig_rap_bounds <- rap_from_budget_bounds(
+    budget_df$carb_budg_orig_min, budget_df$carb_budg_orig_max, base_por_intrvl
+  )
+  budget_df$RAP_orig_min <- orig_rap_bounds$min
+  budget_df$RAP_orig_max <- orig_rap_bounds$max
 
   log_msg(str_pad(" Restoration simulation complete ", side = "both", width = 90, pad = "="), "\n\n")
 
@@ -2376,7 +2597,7 @@ header <- dashboardHeader(
         inputId = "dark_mode",
         label = "Dark Mode",
         status = "primary",
-        # value = TRUE, # Comment to turn off by default; uncomment to turn on by default
+        value = TRUE, # Comment to turn off by default; uncomment to turn on by default
         right = TRUE,
         inline = TRUE
       )
@@ -2395,7 +2616,27 @@ sidebar <- dashboardSidebar(
       menuSubItem("Outplanting Scenarios", tabName = "outplanting", icon = icon("seedling")),
       menuSubItem("Scenario Comparison", tabName = "comparison", icon = icon("scale-balanced")),
       menuSubItem("Restoration Monitoring", tabName = "monitoring", icon = icon("chart-column")),
-      menuSubItem("Calcifier Data", tabName = "calcifier", icon = icon("table"))
+      menuSubItem("Calcifier Data", tabName = "calcifier", icon = icon("table")),
+      tags$div(
+        class = "upload-label-row",
+        style = "display: flex; align-items: center; justify-content: space-between; margin-top: 5px;",
+        tags$span(
+          class = "control-label",
+          style = "font-weight: bold; margin-left: 15px; margin-bottom: -10px;",
+          tags$strong("Load .xlsx")),
+        tags$div(
+          style = "margin-right: 10px; margin-bottom: -10px;",
+          downloadButton("baseline_template_dl", "Template", class = "btn-sm"),
+        )
+      ),
+      fileInput("baseline_upload", NULL, accept = c(".xlsx")),
+      tags$div(
+        style = "display:flex; margin-top:-15px; margin-bottom:20px; align-items:center; justify-content:space-between",
+        actionButton("baseline_load_example", "Example",
+                    icon = icon("upload"), class = "btn-sm"),
+        actionButton("baseline_load_cache", "Cache",
+                    icon = icon("upload"), class = "btn-sm")
+      )
     ),
     menuItem("About this App", tabName = "about", icon = icon("circle-info")),
     tags$hr(),
@@ -2425,6 +2666,10 @@ body <- dashboardBody(
       .home-map-outer {
         position: absolute; top: 0; left: 0; right: 0; bottom: 0;
         overflow: hidden; padding: 0;
+      }
+      /* Rectify download button text color in sidebar */
+      .skin-black .main-sidebar a#baseline_template_dl {
+        color: #333 !important;
       }
       /* Map Controls floating panel */
       .map-controls-panel {
@@ -2841,9 +3086,9 @@ body <- dashboardBody(
     # Shiny titles do not support HTML tags. Important words emphasized with unicode mathematical bolding.
     tags$script(HTML("
       var RPT_TIPS = {
-        'baseline_template_dl': 'Download a template baseline-input .xlsx file.',
-        'baseline_upload': 'Upload an .xlsx file containing baseline reef site percent-cover data.',
-        'baseline_load_example': 'Upload example baseline data.',
+        'baseline_template_dl': 'Download a template data-input .xlsx file.',
+        'baseline_upload': 'Upload an .xlsx file containing reef site percent-cover and optional bioerosion data.',
+        'baseline_load_example': 'Upload example data.',
         'baseline_load_cache': 'Upload cached inputs from the most recent scenario.',
         'baseline_site': 'Select an uploaded survey site, or type a name to build a scenario from scratch.',
         'site_area_m2': 'Total planar area of the reef patch being modeled, in square meters.',
@@ -2851,7 +3096,7 @@ body <- dashboardBody(
         'site_longitude': 'Site longitude in decimal degrees (optional; used for mapping).',
         'subregion_choice': 'Reef subregion, used to find region-specific bioerosion rates and bleaching-mortality relationships.',
         'habitat_choice': 'Habitat type within the subregion, used to refine bioerosion rates.',
-        'baseline_save_dl': 'Save all this inputs for this scenario as an .xlsx file.',
+        'baseline_save_dl': 'Save all inputs for this scenario as an .xlsx file.',
         'baseline_delete_cache': 'Delete the cached baseline input. The original input file will be unaffected.',
         'reset_mix': 'Clear all input cells in the Restoration Mix except Baseline Cover.',
         'additional_outplant_years': 'Comma-separated integer years (after Year 0) at which to place additional outplants. Each year becomes an extra row in count-driven species dropdowns.',
@@ -3096,22 +3341,22 @@ body <- dashboardBody(
                 # Left: site controls
                 column(
                   width = 3,
-                  tags$div(
-                    class = "upload-label-row",
-                    tags$span(class = "control-label", tags$strong("Load .xlsx")),
-                    tags$div(
-                      style = "display: flex; gap: 6px;",
-                      downloadButton("baseline_template_dl", "Template", class = "btn-sm"),
-                    )
-                  ),
-                  fileInput("baseline_upload", NULL, accept = c(".xlsx")),
-                  tags$div(
-                    style = "display:flex; margin-top:-15px; margin-bottom:20px; align-items:center; justify-content:space-between",
-                    actionButton("baseline_load_example", "Example",
-                                icon = icon("upload"), class = "btn-sm"),
-                    actionButton("baseline_load_cache", "Cache",
-                                icon = icon("upload"), class = "btn-sm")
-                  ),
+                  # tags$div(
+                  #   class = "upload-label-row",
+                  #   tags$span(class = "control-label", tags$strong("Load .xlsx")),
+                  #   tags$div(
+                  #     style = "display: flex; gap: 6px;",
+                  #     downloadButton("baseline_template_dl", "Template", class = "btn-sm"),
+                  #   )
+                  # ),
+                  # fileInput("baseline_upload", NULL, accept = c(".xlsx")),
+                  # tags$div(
+                  #   style = "display:flex; margin-top:-15px; margin-bottom:20px; align-items:center; justify-content:space-between",
+                  #   actionButton("baseline_load_example", "Example",
+                  #               icon = icon("upload"), class = "btn-sm"),
+                  #   actionButton("baseline_load_cache", "Cache",
+                  #               icon = icon("upload"), class = "btn-sm")
+                  # ),
                   tags$hr(),
                   tags$div(
                     class = "param-inline-row",
@@ -3186,6 +3431,17 @@ body <- dashboardBody(
                       )
                     ),
                     tags$span(class = "param-unit", "\u00b0")
+                  ),
+                  tags$div(
+                    class = "param-inline-row",
+                    tags$span(class = "param-label", tags$strong("Rugosity")),
+                    tags$span(
+                      class = "num-input",
+                      numericInput("site_rugosity", label = NULL,
+                        value = NA, min = 0, max = 10, step = 0.001
+                      )
+                    ),
+                    tags$span(class = "param-unit", " ")
                   )
                 ),
 
@@ -3232,7 +3488,7 @@ body <- dashboardBody(
                       )
                     ),
                     div(
-                      style = "overflow-y: scroll; height: 380px; padding: 5px; border: 1px solid #ccc",
+                      style = "overflow-y: scroll; height: 300px; padding: 5px; border: 1px solid #ccc",
                       uiOutput("restoration_mix_inputs")
                     )
                   )
@@ -3563,93 +3819,95 @@ body <- dashboardBody(
       fluidRow(
         # Top row:
         # Input selection (left)
-        column(
-          width = 3,
-          shinydashboard::box(
-            title = "Inputs", width = 12, status = "primary", solidHeader = TRUE,
-            tags$div(
-              class = "upload-label-row",
-              tags$span(class = "control-label", "Coral cover .xlsx"),
-              tags$div(
-                style = "display:flex; gap:6px;",
-                downloadButton("monitoring_cover_template_dl", "Template",
-                               class = "btn-sm"),
-                actionButton("cover_load_example", "Example",
-                             icon = icon("upload"), class = "btn-sm")
-              )
-            ),
-            tags$div(style = "margin-bottom: -15px;",
-              fileInput("upload_cover", NULL,
-                accept = c(".csv", ".xlsx")
-              )
-            ),
-            uiOutput("monitoring_cover_uc_warning"),
-            tags$div(
-              class = "upload-label-row",
-              tags$span(class = "control-label", "Bioerosion .xlsx"),
-              tags$div(
-                style = "display:flex; gap:6px;",
-                downloadButton("monitoring_bioerosion_template_dl", "Template",
-                               class = "btn-sm"),
-                actionButton("bioerosion_load_example", "Example",
-                             icon = icon("upload"), class = "btn-sm")
-              )
-            ),
-            tags$div(style = "margin-bottom: -15px;",
-              fileInput("upload_bioerosion", NULL,
-                accept = c(".csv", ".xlsx")
-              )
-            ),
+        # column(
+        #   width = 3,
+        #   shinydashboard::box(
+        #     title = "Inputs", width = 12, status = "primary", solidHeader = TRUE,
+        #     tags$div(
+        #       class = "upload-label-row",
+        #       tags$span(class = "control-label", "Coral cover .xlsx"),
+        #       tags$div(
+        #         style = "display:flex; gap:6px;",
+        #         downloadButton("monitoring_cover_template_dl", "Template",
+        #                        class = "btn-sm"),
+        #         actionButton("cover_load_example", "Example",
+        #                      icon = icon("upload"), class = "btn-sm")
+        #       )
+        #     ),
+        #     tags$div(style = "margin-bottom: -15px;",
+        #       fileInput("upload_cover", NULL,
+        #         accept = c(".xlsx")
+        #       )
+        #     ),
+        #     uiOutput("monitoring_cover_uc_warning"),
+        #     tags$div(
+        #       class = "upload-label-row",
+        #       tags$span(class = "control-label", "Bioerosion .xlsx"),
+        #       tags$div(
+        #         style = "display:flex; gap:6px;",
+        #         downloadButton("monitoring_bioerosion_template_dl", "Template",
+        #                        class = "btn-sm"),
+        #         actionButton("bioerosion_load_example", "Example",
+        #                      icon = icon("upload"), class = "btn-sm")
+        #       )
+        #     ),
+        #     tags$div(style = "margin-bottom: -15px;",
+        #       fileInput("upload_bioerosion", NULL,
+        #         accept = c(".csv", ".xlsx")
+        #       )
+        #     ),
 
-            # Red warning for unobserved parrotfish size classes
-            uiOutput("bioerosion_parrotfish_warning"),
-            selectizeInput("monitoring_selected_site", tags$strong("Select site"),
-              choices = NULL,
-              options = list(placeholder = "Select a site...")
-            ),
-            br(),
-
-            # Download" + "Clear cache" buttons top-and-bottom
-            tags$div(
-              style = "display:flex; gap:8px; align-items:center;",
-              downloadButton("monitoring_download_report", "Download report"),
-              actionButton("monitoring_clear_cache", "Clear cache", icon = icon("trash"))
-            )
-          )
-        ),
+        #     # Red warning for unobserved parrotfish size classes
+        #     uiOutput("bioerosion_parrotfish_warning"),
+        #     selectizeInput("monitoring_selected_site", tags$strong("Select site"),
+        #       choices = NULL,
+        #       options = list(placeholder = "Select a site...")
+        #     )
+        #   )
+        # ),
         # Main content: restoration impact (right)
-        column(
-          width = 9,
+        # column(
+        #   width = 12,
           # Baseline vs restored impact
-          shinydashboard::box(
-            title = "Baseline vs. Restored Impact", width = 12,
-            status = "info", solidHeader = TRUE,
-            fluidRow(
-              column(
-                width = 4,
-                tags$h4("Baseline", style = "text-align:center; font-weight:bold;"),
-                valueBoxOutput("monitoring_baseline_cover", width = NULL),
-                valueBoxOutput("monitoring_baseline_budget", width = NULL),
-                valueBoxOutput("monitoring_baseline_rap", width = NULL)
+        shinydashboard::box(
+          title = "Baseline vs. Restored Impact", width = 12,
+          status = "info", solidHeader = TRUE,
+          fluidRow(
+            column(
+              width = 4,
+              tags$h4("Impact summary", style = "text-align:center; font-weight:bold;"),
+              div(
+                class = "impact-summary-box",
+                style = "background:#f7f7f7; border:1px solid #ddd;
+                          border-radius:6px; padding:12px; min-height:180px;",
+                htmlOutput("monitoring_impact_summary")
               ),
-              column(
-                width = 4,
-                tags$h4(textOutput("monitoring_restored_title", inline = TRUE),
-                        style = "text-align:center; font-weight:bold;"),
-                valueBoxOutput("monitoring_restored_cover", width = NULL),
-                valueBoxOutput("monitoring_restored_budget", width = NULL),
-                valueBoxOutput("monitoring_restored_rap", width = NULL)
+              tags$hr(),
+              selectizeInput("monitoring_selected_site", tags$strong("Select site"),
+                choices = NULL,
+                options = list(placeholder = "Select a site...")
               ),
-              column(
-                width = 4,
-                tags$h4("Impact summary", style = "text-align:center; font-weight:bold;"),
-                div(
-                  class = "impact-summary-box",
-                  style = "background:#f7f7f7; border:1px solid #ddd;
-                           border-radius:6px; padding:12px; min-height:180px;",
-                  htmlOutput("monitoring_impact_summary")
-                )
+              # Download" + "Clear cache" buttons side by side
+              tags$div(
+                style = "display:flex; gap:8px; align-items:center;",
+                downloadButton("monitoring_download_report", "Download report"),
+                actionButton("monitoring_clear_cache", "Clear cache", icon = icon("trash"))
               )
+            ),
+            column(
+              width = 4,
+              tags$h4("Baseline", style = "text-align:center; font-weight:bold;"),
+              valueBoxOutput("monitoring_baseline_cover", width = NULL),
+              valueBoxOutput("monitoring_baseline_budget", width = NULL),
+              valueBoxOutput("monitoring_baseline_rap", width = NULL)
+            ),
+            column(
+              width = 4,
+              tags$h4(textOutput("monitoring_restored_title", inline = TRUE),
+                      style = "text-align:center; font-weight:bold;"),
+              valueBoxOutput("monitoring_restored_cover", width = NULL),
+              valueBoxOutput("monitoring_restored_budget", width = NULL),
+              valueBoxOutput("monitoring_restored_rap", width = NULL)
             )
           )
         ),
@@ -3665,6 +3923,7 @@ body <- dashboardBody(
         )
       )
     ),
+    # ),
 
     # Calcifier Data Tab ----
     tabItem(
@@ -3984,7 +4243,11 @@ server <- function(input, output, session) {
   # button is disabled while reactive mode is on).
   observeEvent(input$run_sim, {
     announce_readiness(TRUE)
-    on.exit(later::later(function() announce_readiness(FALSE), delay = 1))
+    # Prevent "Can't access reactive 'announce_readiness'..." on crash
+    # (not helpful at that point, just noisy).
+    on.exit(later::later(function() {
+      if (!session$isClosed()) announce_readiness(FALSE)
+    }, delay = 1))
     model_stale(FALSE)
     sim_token(sim_token() + 1)
     write_cached_baseline()
@@ -4484,7 +4747,7 @@ server <- function(input, output, session) {
     reef_name(sid)
 
     # Keep map + monitoring dropdown in sync (only when no upload overrides it)
-    if (is.null(uploaded_monitoring_cover())) {
+    if (is.null(uploaded_monitoring_data())) {
       updateSelectizeInput(session, "monitoring_selected_site", selected = sid)
     }
   })
@@ -4494,8 +4757,10 @@ server <- function(input, output, session) {
   ## dynamic per-species inputs + upload auto-populate + add-species dropdown
   ## ---------------------------------------------------------------------------
 
-  # Full uploaded "Coral Cover input" sheet (all sites)
+  # Full uploaded "Coral Cover" sheet (all sites)
   baseline_upload_data <- reactiveVal(NULL)
+  # Observed-bioerosion sheets from the baseline upload (Parrotfish/Sponges/Urchins)
+  baseline_bioerosion_sheets <- reactiveVal(NULL)
   # Holds Taxon -> Percent_Cover for the CURRENTLY SELECTED site
   uploaded_covers <- reactiveVal(NULL)
   # The active list of baseline species (auto-populated + manually added)
@@ -4504,6 +4769,20 @@ server <- function(input, output, session) {
   ingested_current_budget <- reactiveVal(NULL)
   # Baseline RAP percentile computed at ingest (gray surround on the graph)
   ingested_baseline_pctile <- reactiveVal(NULL)
+
+  sim_rug_intrvl <- reactive({
+    iv <- get_rugosity_intrvl(input$subregion_choice, input$habitat_choice, input$site_rugosity)
+    log_intrvl("Rugosity:", iv)
+    iv
+  })
+
+  sim_bioerosion_intrvl <- reactive({
+    req(nzchar(input$subregion_choice), nzchar(input$habitat_choice))
+    iv <- site_bioerosion_intrvl(baseline_bioerosion_sheets(), input$baseline_site,
+    input$subregion_choice, input$habitat_choice, sim_rug_intrvl())
+    log_intrvl("Macrobioerosion:", iv, "kg CaCO3/m2/yr")
+    iv
+  })
 
   # Per-Unique_Site_ID baseline points for the map. One row per site with
   # coordinates, bioerosion-inclusive baseline RAP/status, plus popup fields.
@@ -4548,46 +4827,53 @@ server <- function(input, output, session) {
         NA_character_
       }
 
-      # Bioerosion terms (regional). parrotfish split out for the popup.
-      be_split <- if (!is.na(sub_full) && !is.na(habitat)) {
-        resolve_species_bioerosion(sub_full, habitat)
-      } else {
+      # Baseline rows only (Years_Post_Restoration == -1; NA set to -1 at ingest)
+      sr_b <- if ("Years_Post_Restoration" %in% names(sr))
+        sr[sr$Years_Post_Restoration %in% -1, , drop = FALSE] else sr
+      have_loc <- !is.na(sub_full) && !is.na(habitat)
+
+      # Site rugosity (baseline row), else habitat/regional
+      site_rug <- if ("Rugosity" %in% names(sr_b)) {
+        v <- suppressWarnings(as.numeric(sr_b$Rugosity)); v <- v[is.finite(v)]
+        if (length(v)) v[1] else NA_real_
+      } else NA_real_
+      rug_iv <- if (have_loc) get_rugosity_intrvl(sub_full, habitat, site_rug) else c(1, 1, 1)
+
+      # Bioerosion: observed baseline if uploaded, else habitat/regional.
+      be_split <- if (have_loc) resolve_species_bioerosion(sub_full, habitat) else
         list(parrotfish = 0, urchin = 0, sponge = 0)
+      obs_tab <- if (have_loc) resolve_observed_bioerosion(
+        baseline_bioerosion_sheets(), sid, sub_full, habitat,
+        rug_fallback = rug_iv[2], baseline_only = TRUE) else NULL
+      if (!is.null(obs_tab) && nrow(obs_tab)) {
+        be_split <- list(parrotfish = obs_tab$parrotfish[1], urchin = obs_tab$urchin[1],
+                        sponge = obs_tab$sponge[1])
       }
       be_macro <- .safe0(be_split$parrotfish) + .safe0(be_split$urchin) + .safe0(be_split$sponge)
-
-      # Unconsolidated substrate % from the special Taxon row (excluded from cover)
-      uc_pct <- 0
-      if (all(c("Taxon", "Percent_Cover") %in% names(sr))) {
-        uc_row <- sr$Percent_Cover[sr$Taxon == "REQUIRED Unconsolidated substrate"]
-        if (length(uc_row) && !is.na(uc_row[1])) uc_pct <- suppressWarnings(as.numeric(uc_row[1]))
-      }
-
-      # Area-occupied gross budget, total cover (skip the UC pseudo-taxon)
+      
+      tx <- if ("Taxon" %in% names(sr_b)) as.character(sr_b$Taxon) else character(0)
+      pc <- if ("Percent_Cover" %in% names(sr_b)) sr_b$Percent_Cover else numeric(0)
+      uc_pct      <- taxon_pct(tx, pc, UC_TAXON)
+      total_cover <- coral_cover(tx, pc)
+      
+      # Area-occupied gross budget (corals + CCA; reserved pseudo-taxa skipped)
       patch <- 0
-      total_cover <- 0
-      if (all(c("Taxon", "Percent_Cover") %in% names(sr))) {
-        for (i in seq_len(nrow(sr))) {
-          s <- sr$Taxon[i]
-          if (identical(s, "REQUIRED Unconsolidated substrate")) next
-          cvr <- suppressWarnings(as.numeric(sr$Percent_Cover[i]))
-          if (is.na(cvr)) next
-          rate <- calc_rates$rate[calc_rates$Taxon == s]
-          if (length(rate) == 0 || is.na(rate[1])) next
-          patch <- patch + area_val * (cvr / 100) * rate[1]
-          # Use CCA as a calcifying patch, but not for total cover summation.
-          if (identical(s, CCA_TAXON)) next
-          total_cover <- total_cover + cvr
-        }
+      for (i in seq_along(tx)) {
+        if (is_reserved_taxon(tx[i])) next
+        cvr <- suppressWarnings(as.numeric(pc[i])); if (is.na(cvr)) next
+        rate <- calc_rates$rate[calc_rates$Taxon == tx[i]]
+        if (length(rate) == 0 || is.na(rate[1])) next
+        patch <- patch + area_val * (cvr / 100) * rate[1]
       }
       gross_budget <- patch / area_val
-
-      # Microbioerosion on consolidated substrate (UC now read from the file)
-      consol_area <- area_val - (area_val * uc_pct / 100) - (area_val * total_cover / 100)
-      be_micro <- if (consol_area > 0) (consol_area / area_val) * be_micro_rate else 0
-
+      
+      # Microbioerosion on consolidated substrate (competable - UC - coral - CCA)
+      cf <- consolidated_fraction(taxon_pct(tx, pc, SLB_TAXON), uc_pct, total_cover,
+                                  taxon_pct(tx, pc, CCA_TAXON))
+      be_micro <- microbioerosion_rate(cf, rug_iv[2])
+      
       net_budget <- gross_budget - be_micro - be_macro
-      RAP <- net_budget / 2.9 / (1 - 0.6265)
+      RAP <- rap_from_budget(net_budget, 0.6265)
       state <- if (RAP > 0.5) "growth" else if (RAP < -0.5) "erosion" else "stasis"
 
       # Gross bioerosion figure for popup (whole-patch kg/yr, to echo NCRMP)
@@ -4648,7 +4934,7 @@ server <- function(input, output, session) {
   # two paths behave identically. `path` points to an .xlsx on disk.
   ingest_baseline_file <- function(path) {
     up <- tryCatch(
-      read_excel_quiet(path, sheet = "Coral Cover input"),
+      read_excel_quiet(path, sheet = "Coral Cover"),
       error = function(e) {
         showNotification(paste("Could not read sheet:", e$message), type = "error")
         NULL
@@ -4656,14 +4942,53 @@ server <- function(input, output, session) {
     )
     if (is.null(up)) return(invisible(NULL))
 
+    desc <- tryCatch(
+      read_excel_quiet(path, sheet = "Site Description"),
+      error = function(e) {
+        showNotification(paste("Could not read Site Description sheet:", e$message), type = "error")
+        NULL
+      }
+    )
+
+    # Join the description sheet to the cover sheet by Unique_Site_ID, if present
+    if (!is.null(desc) && "Unique_Site_ID" %in% names(desc) && "Unique_Site_ID" %in% names(up)) {
+      up <- merge(up, desc, by = "Unique_Site_ID", all.x = TRUE)
+    }
+
+    # Set any missing Years_Post_Restoration to -1 (baseline)
+    up$Years_Post_Restoration[is.na(up$Years_Post_Restoration)] <- -1
+
+    # Join Rugosity to the cover sheet by Unique_Site_ID, if present
+    rug <- tryCatch(
+      read_excel_quiet(path, sheet = "Rugosity"),
+      error = function(e) {
+        showNotification(paste("Could not read Rugosity sheet:", e$message), type = "error")
+        NULL
+      }
+    )
+    # Fill missing Years_Post_Restoration
+    rug$Years_Post_Restoration[is.na(rug$Years_Post_Restoration)] <- -1
+    # Merge with cover & description data
+    if (!is.null(rug) && "Unique_Site_ID" %in% names(rug) && "Unique_Site_ID" %in% names(up)) {
+      up <- merge(up, rug, by = c("Unique_Site_ID", "Years_Post_Restoration"), all.x = TRUE)
+    }
+
     baseline_upload_data(up)
 
-    # Populate the Site dropdown from Unique_Site_ID
+    # Optional observed-bioerosion sheets (NULL when absent)
+    baseline_bioerosion_sheets(list(
+      Parrotfish = read_sheet_safe(path, "Parrotfish"),
+      Sponges    = read_sheet_safe(path, "Sponges"),
+      Urchins    = read_sheet_safe(path, "Urchins")
+    ))
+
+    # Populate the Site dropdown from Unique_Site_ID in records where Years_Post_Restoration == -1
     if ("Unique_Site_ID" %in% names(up)) {
-      site_ids <- unique(as.character(up$Unique_Site_ID[!is.na(up$Unique_Site_ID)]))
+      baseline_sites <- up[up$Years_Post_Restoration == -1, ]
+      site_ids <- unique(as.character(baseline_sites$Unique_Site_ID[!is.na(baseline_sites$Unique_Site_ID)]))
       selectize_choices <- c("\u2013 Select site \u2013" = "", site_ids)
       updateSelectizeInput(session, "baseline_site",
-        choices = selectize_choices,
+        choices  = selectize_choices,
         selected = selectize_choices[1]
       )
       # Refresh site selectize to trigger the site-change observer immediately (doesn't seem to work...)
@@ -4676,7 +5001,7 @@ server <- function(input, output, session) {
     invisible(TRUE)
   }
 
-  # Baseline cover: load from uploaded .xlsx (Coral Cover input sheet).
+  # Baseline cover: load from uploaded .xlsx (Coral Cover sheet).
   # Also caches a copy so it auto-loads on the next launch.
   observeEvent(input$baseline_upload, {
     req(input$baseline_upload)
@@ -4715,22 +5040,24 @@ server <- function(input, output, session) {
 
   # Load the bundled example baseline (.xlsx) via the same ingest + cache path.
   observeEvent(input$baseline_load_example, {
-    ex <- here("www", "Baseline_Cover_EXAMPLE.xlsx")
+    ex <- here("www", "RPT_Data_Entry_EXAMPLE.xlsx")
     if (!file.exists(ex)) {
-      showNotification("Baseline_Cover_EXAMPLE.xlsx not found in /www.", type = "error")
+      showNotification("RPT_Data_Entry_EXAMPLE.xlsx not found in /www.", type = "error")
       return(invisible(NULL))
     }
     ingest_baseline_file(ex)
     tryCatch(file.copy(ex, cached_baseline_path, overwrite = TRUE),
              error = function(e) NULL)
+    monitoring_cache_token(monitoring_cache_token() + 1)
+    showNotification("Loaded example input data.", type = "message")
   })
 
   # Load the bundled Monitoring example files by copying them into the cache
   # slots the monitoring reactives already read from, then bumping the token.
   observeEvent(input$cover_load_example, {
-    ex <- here("www", "Restoration_Monitoring_Cover_EXAMPLE.xlsx")
+    ex <- here("www", "RPT_Data_Entry_EXAMPLE.xlsx")
     if (!file.exists(ex)) {
-      showNotification("Restoration_Monitoring_Cover_EXAMPLE.xlsx not found in /www.", type = "error")
+      showNotification("RPT_Data_Entry_EXAMPLE.xlsx not found in /www.", type = "error")
       return(invisible(NULL))
     }
     tryCatch(file.copy(ex, paste0(cached_cover_stub, ".xlsx"), overwrite = TRUE),
@@ -4739,17 +5066,17 @@ server <- function(input, output, session) {
     showNotification("Loaded example coral-cover data.", type = "message")
   })
 
-  observeEvent(input$bioerosion_load_example, {
-    ex <- here("www", "Bioerosion_Data_EXAMPLE.xlsx")
-    if (!file.exists(ex)) {
-      showNotification("Bioerosion_Data_EXAMPLE.xlsx not found in /www.", type = "error")
-      return(invisible(NULL))
-    }
-    tryCatch(file.copy(ex, paste0(cached_bioerosion_stub, ".xlsx"), overwrite = TRUE),
-             error = function(e) NULL)
-    monitoring_cache_token(monitoring_cache_token() + 1)
-    showNotification("Loaded example bioerosion data.", type = "message")
-  })
+  # observeEvent(input$bioerosion_load_example, {
+  #   ex <- here("www", "RPT_Data_Entry_EXAMPLE.xlsx")
+  #   if (!file.exists(ex)) {
+  #     showNotification("RPT_Data_Entry_EXAMPLE.xlsx not found in /www.", type = "error")
+  #     return(invisible(NULL))
+  #   }
+  #   tryCatch(file.copy(ex, paste0(cached_bioerosion_stub, ".xlsx"), overwrite = TRUE),
+  #            error = function(e) NULL)
+  #   monitoring_cache_token(monitoring_cache_token() + 1)
+  #   showNotification("Loaded example bioerosion data.", type = "message")
+  # })
 
   # On launch: if a cached baseline exists, auto-load it via the same path.
   # observe({
@@ -4804,6 +5131,7 @@ server <- function(input, output, session) {
         Site_Area_m2         = .safe_num(input$site_area_m2),
         Latitude             = .safe_num(input$site_latitude),
         Longitude            = .safe_num(input$site_longitude),
+        Rugosity             = .safe_num(input$site_rugosity),
         Taxon                = taxon,
         Year                 = year,
         Percent_Cover        = pct,
@@ -4867,14 +5195,14 @@ server <- function(input, output, session) {
     out <- build_baseline_df()
     if (is.null(out)) return(invisible(NULL))
     tryCatch(
-      writexl::write_xlsx(list("Coral Cover input" = out), path = cached_baseline_path),
+      writexl::write_xlsx(list("Coral Cover" = out), path = cached_baseline_path),
       error = function(e) NULL
     )
     invisible(TRUE)
   }
 
   # Save the current Baseline Cover box contents as an .xlsx matching the
-  # ingestion schema (Coral Cover input sheet). Column names are reconstructed
+  # ingestion schema (Coral Cover sheet). Column names are reconstructed
   # from the columns the ingestion path reads: Unique_Site_ID, Subregion,
   # Habitat, Site_Area_m2, Taxon, Percent_Cover.
   output$baseline_save_dl <- downloadHandler(
@@ -4888,7 +5216,7 @@ server <- function(input, output, session) {
         showNotification("No species to save.", type = "warning")
         return(invisible(NULL))
       }
-      writexl::write_xlsx(list("Coral Cover input" = out), path = file)
+      writexl::write_xlsx(list("Coral Cover" = out), path = file)
       write_cached_baseline()  # Save-baseline also refreshes the cache.
     }
   )
@@ -4915,7 +5243,7 @@ server <- function(input, output, session) {
     }
     updateNumericInput(session, "site_area_m2", value = area_val)
 
-    # Latitude / Longitude from the xlsx (if present)
+    # Latitude / Longitude / Rugosity from the xlsx (if present)
     lat_val <- if ("Latitude" %in% names(site_rows) && any(!is.na(site_rows$Latitude))) {
       as.numeric(site_rows$Latitude[!is.na(site_rows$Latitude)][1])
     } else {
@@ -4926,8 +5254,18 @@ server <- function(input, output, session) {
     } else {
       NA
     }
+    # Retrieve the rugosity value from the row where Years_Post_Restoration == -1, if present; otherwise NA. This is the same logic used in the ingestion path. 
+    #print(site_rows)
+    baseline_row <- site_rows[site_rows$Years_Post_Restoration == -1, ]
+    #print(baseline_row)
+    rug_val <- if ("Rugosity" %in% names(baseline_row) && any(!is.na(baseline_row$Rugosity))) {
+      as.numeric(baseline_row$Rugosity[!is.na(baseline_row$Rugosity)][1])
+    } else {
+      NA
+    }
     updateNumericInput(session, "site_latitude",  value = lat_val)
     updateNumericInput(session, "site_longitude", value = lon_val)
+    updateNumericInput(session, "site_rugosity", value = rug_val)
 
     # Subregion: read ['Subregion'] and remap the code to its full label
     if ("Subregion" %in% names(site_rows) && any(!is.na(site_rows$Subregion))) {
@@ -5074,20 +5412,26 @@ server <- function(input, output, session) {
         input$habitat_choice
       }
 
-      unconsolidated_pct_cvr <- input$base_REQUIRED_Unconsolidated_substrate
-      total_coral_pct_cvr <- sum(covers_vec, na.rm = TRUE)
-      consolidated_cover_m2 <- area_val_num -
-                            (area_val_num * unconsolidated_pct_cvr / 100) -
-                            (area_val_num * total_coral_pct_cvr / 100)
-      microbioerosion <- (consolidated_cover_m2 / area_val_num) * 0.24
-      macrobioerosion <- resolve_regional_bioerosion(input$subregion_choice, input$habitat_choice)
+            # Use the file's subregion/habitat directly (inputs are not updated yet here)
+      sub_now <- if ("Subregion" %in% names(site_rows) && any(!is.na(site_rows$Subregion)))
+        as.character(site_rows$Subregion[!is.na(site_rows$Subregion)][1]) else input$subregion_choice
+      tx <- names(covers_vec)
+      total_coral_pct_cvr <- coral_cover(tx, covers_vec)
+      cf <- consolidated_fraction(taxon_pct(tx, covers_vec, SLB_TAXON),
+                                  taxon_pct(tx, covers_vec, UC_TAXON),
+                                  total_coral_pct_cvr,
+                                  taxon_pct(tx, covers_vec, CCA_TAXON))
+      rug_iv <- get_rugosity_intrvl(sub_now, hab_now, rug_val)
+      microbioerosion <- microbioerosion_rate(cf, rug_iv[2])
+      macrobioerosion <- site_bioerosion_intrvl(baseline_bioerosion_sheets(), input$baseline_site,
+                                                sub_now, hab_now, rug_iv)[2]
       erosion <- microbioerosion + macrobioerosion
 
       # Normalize to per-m2 to keep budget in kg/m2/yr like the site formula
       cur_budget <- (sp_budget / area_val_num) - erosion
       ingested_current_budget(cur_budget)
       # Baseline RAP percentile vs. the NCRMP distribution (gray surround)
-      ingested_baseline_pctile(rap_percentile(cur_budget / 2.9 / (1 - 0.6265)))
+      ingested_baseline_pctile(rap_percentile(rap_from_budget(cur_budget, 0.6265)))
     }
 
     # ---- Load expanded restoration parameters if present in the file ----
@@ -5987,6 +6331,7 @@ output$restoration_mix_inputs <- renderUI({
         nzchar(input$subregion_choice),
         nzchar(input$site_area_m2)
         )
+    rug_intrvl <- sim_rug_intrvl()
     sim_duration <- .safe_num(input$sim_duration)
     unconsolidated_pct_cvr <- .safe_num(input$base_REQUIRED_Unconsolidated_substrate)
     sp <- setdiff(baseline_species_list(), c(UC_TAXON, SLB_TAXON))
@@ -6004,17 +6349,6 @@ output$restoration_mix_inputs <- renderUI({
     # Restoration covers
     covers <- sapply(ids, function(id) .safe_num(input[[id]]))
 
-    # Per-taxon cover df for porosity + budget
-    cover <- uploaded_monitoring_cover()
-    cover_df <- data.frame(
-      taxon = as.character(cover$Taxon),
-      cvr   = as.numeric(cover$Percent_Cover),
-      stringsAsFactors = FALSE
-    )
-    cover_df$cvr[is.na(cover_df$cvr)] <- 0
-
-    por_intrvl <- assemblage_porosity(cover_df, "cvr")
-
     area_val_num <- .safe_num(input$site_area_m2)
     if (area_val_num <= 0) area_val_num <- 100
 
@@ -6028,18 +6362,12 @@ output$restoration_mix_inputs <- renderUI({
       patch_budget <- patch_budget + sp_area_m2 * rate[1]
     }
 
-    consolidated_cover <- area_val_num -
-                          (area_val_num * unconsolidated_pct_cvr / 100) -
-                          (area_val_num * total_coral_pct_cvr / 100)
-
-    # micro scaled by the CONSOLIDATED FRACTION (consol/area)
-    microbioerosion <- if (consolidated_cover > 0) {
-      (consolidated_cover / area_val_num) * 0.24
-    } else {
-      0
-    }
-    macrobioerosion <- resolve_regional_bioerosion(input$subregion_choice, input$habitat_choice)
-
+    # Consolidated substrate: competable (site - SLB) - UC - coral - CCA
+    cf <- consolidated_fraction(.safe_num(input$base_REQUIRED_Stable_living_benthos),
+                                unconsolidated_pct_cvr, total_coral_pct_cvr,
+                                .safe_num(input[["base_Crustose_coralline_algae"]]))
+    microbioerosion <- microbioerosion_rate(cf, rug_intrvl[2])
+    macrobioerosion <- sim_bioerosion_intrvl()[2]
     budget <- (patch_budget / area_val_num) - macrobioerosion - microbioerosion
 
     # Baseline-assemblage porosity from the entered baseline covers
@@ -6047,7 +6375,7 @@ output$restoration_mix_inputs <- renderUI({
     base_cover_df$cvr[is.na(base_cover_df$cvr)] <- 0
     bp_intrvl <- assemblage_porosity(base_cover_df, "cvr")
 
-    rap_baseline <- budget / 2.9 / (1 - bp_intrvl[2])
+    rap_baseline <- rap_from_budget(budget, bp_intrvl[2])
 
     list(cover = total_coral_pct_cvr, budget = budget, RAP = rap_baseline, sim_duration = sim_duration)
     })
@@ -6113,7 +6441,7 @@ output$restoration_mix_inputs <- renderUI({
     if (all(bdf$current_cvr_pct <= 0)) return(NULL)
 
     por_intrvl <- assemblage_porosity(bdf, "current_cvr_pct")
-
+    log_intrvl("Porosity (baseline):", por_intrvl)
     #tryCatch(
       list(
         run_baseline_growth(
@@ -6123,6 +6451,7 @@ output$restoration_mix_inputs <- renderUI({
           bleaching_severity  = .safe_num(input$dhw),
           bleaching_frequency = .safe_num(input$bleach_events),
           baseline_cover_df = bdf,
+          slb_pct = .safe_num(input$base_REQUIRED_Stable_living_benthos),
           progress_cb = progress_say
         ),
         porosity = por_intrvl
@@ -6147,12 +6476,12 @@ output$restoration_mix_inputs <- renderUI({
     rest_rates <- as.numeric(calc_rates$rate[match(sp, calc_rates$Taxon)])
     budget <- b$budget + sum((restored_cvr_vec - base_vals) * rest_rates / 100, na.rm = TRUE)
 
-    total_coral_cover <- sum(restored_cvr_vec, na.rm = TRUE)
+    total_coral_cover <- coral_cover(sp, restored_cvr_vec)
 
     rest_cover_df <- data.frame(taxon = sp, cvr = restored_cvr_vec, stringsAsFactors = FALSE)
     rp <- assemblage_porosity(rest_cover_df, "cvr")
 
-    rap_restored <- budget / 2.9 / (1 - rp)
+    rap_restored <- rap_from_budget(budget, rp[2])
 
     list(cover = total_coral_cover, budget = budget, RAP = rap_restored)
     })
@@ -6312,7 +6641,9 @@ output$restoration_mix_inputs <- renderUI({
       target_cover_df = target_cover_df,
       extra_years_df = extra_years_df,
       slb_pct = slb_pct,
-      progress_cb = progress_say
+      progress_cb = progress_say,
+      rug_intrvl   = sim_rug_intrvl(),
+      macro_intrvl = sim_bioerosion_intrvl()
     )
     res
     }) })
@@ -6759,14 +7090,14 @@ output$restoration_mix_inputs <- renderUI({
 
     site_area <- isolate(.safe_num(input$site_area_m2))
     uc_pct    <- isolate(.safe_num(input$base_REQUIRED_Unconsolidated_substrate))
-    macrobioerosion <- isolate(resolve_regional_bioerosion(input$subregion_choice, input$habitat_choice))
 
+    slb_pct <- isolate(.safe_num(input$base_REQUIRED_Stable_living_benthos))
+    macro_i <- isolate(sim_bioerosion_intrvl())
+    macrobioerosion <- macro_i[2]
     # Apply bioerosion to baseline growth only when it is a real frame.
     if (!is.null(bg_df)) {
-      be_sd_bg <- isolate(bioerosion_stdev(input$subregion_choice, input$habitat_choice))
-      bg_df <- baseline_bioerosion_RAP(bg_df, site_area, uc_pct, be_micro_rate,
-                                       macrobioerosion, bp_intrvl,
-                                       be_sd_lo = be_sd_bg[1], be_sd_hi = be_sd_bg[2])
+      bg_df <- baseline_bioerosion_RAP(bg_df, site_area, uc_pct, slb_pct,
+                                      macro_i, bp_intrvl, isolate(sim_rug_intrvl()))
     }
 
     tryCatch({
@@ -7216,7 +7547,9 @@ output$restoration_mix_inputs <- renderUI({
     }
 
     announce_readiness(TRUE)
-    on.exit(later::later(function() announce_readiness(FALSE), delay = 1), add = TRUE)
+    on.exit(later::later(function() {
+      if (!session$isClosed()) announce_readiness(FALSE)
+    }, delay = 1), add = TRUE)
     sim_token(sim_token() + 1)
     write_cached_baseline()
     base_mets <- baseline_metrics()
@@ -7263,11 +7596,9 @@ output$restoration_mix_inputs <- renderUI({
         bp0    <- bg[[2]]
         sa0    <- .safe_num(input$site_area_m2); if (sa0 <= 0) sa0 <- 100
         uc0    <- .safe_num(input$base_REQUIRED_Unconsolidated_substrate)
-        macro0 <- resolve_regional_bioerosion(input$subregion_choice, input$habitat_choice)
-        be_sd0 <- bioerosion_stdev(input$subregion_choice, input$habitat_choice)
-        bg_df0 <- baseline_bioerosion_RAP(bg_df0, sa0, uc0, be_micro_rate,
-                                          macro0, bp0,
-                                          be_sd_lo = be_sd0[1], be_sd_hi = be_sd0[2])
+        bg_df0 <- baseline_bioerosion_RAP(bg_df0, sa0, uc0,
+                                  .safe_num(input$base_REQUIRED_Stable_living_benthos),
+                                  sim_bioerosion_intrvl(), bp0, sim_rug_intrvl())
         yrs <- bg_df0$Year
         ps  <- attr(bg[[1]], "pop_series")
         cby <- attr(bg[[1]], "cover_by_species_yearly")
@@ -7450,7 +7781,7 @@ output$restoration_mix_inputs <- renderUI({
     ext <- tolower(tools::file_ext(name))
     tryCatch(
       if (ext == "xlsx") {
-        read_excel_quiet(path, sheet = "Coral Cover input")
+        read_excel_quiet(path, sheet = "Coral Cover")
       } else {
         read.csv(path, stringsAsFactors = FALSE)
       },
@@ -7469,9 +7800,9 @@ output$restoration_mix_inputs <- renderUI({
   # Keep the raw datapath to read multiple sheets. Coral cover comes
   # from the default/first sheet; the pipeline reads Years_Post_Restoration +
   # per-Taxon Percent_Cover + Site_Area_m2. Falls back to the cached file.
-  monitoring_cover_path <- reactive({
+  monitoring_data_path <- reactive({
     monitoring_cache_token()
-    f <- input$upload_cover
+    f <- input$baseline_upload
     if (!is.null(f)) {
       ext <- tolower(tools::file_ext(f$name))
       # Cache a copy (preserve extension) for auto-reload next launch
@@ -7486,22 +7817,34 @@ output$restoration_mix_inputs <- renderUI({
     NULL
   })
 
-  # Parsed coral-cover data (first sheet). Only .xlsx drives the monitoring
+  # Parsed coral-cover-monitoring data. Only .xlsx drives the monitoring
   # pipeline; a .csv is still read for the site dropdown / legacy display.
-  uploaded_monitoring_cover <- reactive({
-    info <- monitoring_cover_path()
+  uploaded_monitoring_data <- reactive({
+    info <- monitoring_data_path()
     if (is.null(info)) return(NULL)
-    if (info$ext == "xlsx") {
-      tryCatch(read_excel_quiet(info$path, sheet = "Coral Cover input"), error = function(e) {
-        showNotification(paste("Could not read cover file:", e$message), type = "error")
-        NULL
-      })
-    } else {
-      tryCatch(read.csv(info$path, stringsAsFactors = FALSE), error = function(e) {
-        showNotification(paste("Could not read cover file:", e$message), type = "error")
-        NULL
-      })
+    cvr <- tryCatch(read_excel_quiet(info$path, sheet = "Coral Cover"), error = function(e) {
+      showNotification(paste("Could not read cover file:", e$message), type = "error")
+      NULL
+    })
+    desc <- tryCatch(read_excel_quiet(info$path, sheet = "Site Description"), error = function(e) {
+      showNotification(paste("Could not read site description sheet:", e$message), type = "error")
+      NULL
+    })
+    if (!is.null(cvr) && !is.null(desc) && "Unique_Site_ID" %in% names(desc) && "Unique_Site_ID" %in% names(cvr)) {
+      cvr <- merge(cvr, desc[, c("Unique_Site_ID", "Habitat", "Subregion")],
+                   by = "Unique_Site_ID", all.x = TRUE)
     }
+    # Return all Unique_Site_ID records with more than one Years_Post_Restoration entries.
+    cvr_out <- data.frame()
+    for (site in unique(cvr$Unique_Site_ID)) {
+      site_rows <- cvr[cvr$Unique_Site_ID == site, ]
+      site_years <- unique(site_rows[!is.na(site_rows$Years_Post_Restoration), "Years_Post_Restoration"])
+      # print(site_years)
+      if (length(site_years) > 1) {
+        cvr_out <- rbind(cvr_out, site_rows)
+      }
+    }
+    cvr_out
   })
 
   # Wire the monitoring "Select site" dropdown.
@@ -7509,7 +7852,7 @@ output$restoration_mix_inputs <- renderUI({
   #    (first value auto-selected so the pipeline fires immediately).
   #  - No file -> NCRMP df$site_id list (marker clicks can drive selection).
   observe({
-    up <- uploaded_monitoring_cover()
+    up <- uploaded_monitoring_data()
     if (!is.null(up) && "Unique_Site_ID" %in% names(up)) {
       site_ids <- unique(as.character(up$Unique_Site_ID[!is.na(up$Unique_Site_ID)]))
       current  <- isolate(input$monitoring_selected_site)
@@ -7524,32 +7867,33 @@ output$restoration_mix_inputs <- renderUI({
   })
 
   # ---- Uploaded observed-bioerosion .xlsx (Monitoring) ----
-  # Three sheets: Parrotfish / Urchins / Sponges. Keep the path so all three
+  # Four sheets: Parrotfish / Urchins / Sponges / Rugosity. Keep the path so all four
   # can be read. Falls back to the cached file.
-  monitoring_bioerosion_path <- reactive({
-    monitoring_cache_token()
-    f <- input$upload_bioerosion
-    if (!is.null(f)) {
-      ext <- tolower(tools::file_ext(f$name))
-      tryCatch(
-        file.copy(f$datapath, paste0(cached_bioerosion_stub, ".", ext), overwrite = TRUE),
-        error = function(e) NULL
-      )
-      return(list(path = f$datapath, ext = ext))
-    }
-    cp <- find_cached(cached_bioerosion_stub)
-    if (!is.null(cp)) return(list(path = cp, ext = tolower(tools::file_ext(cp))))
-    NULL
-  })
+  # monitoring_bioerosion_path <- reactive({
+  #   monitoring_cache_token()
+  #   f <- input$upload_bioerosion
+  #   if (!is.null(f)) {
+  #     ext <- tolower(tools::file_ext(f$name))
+  #     tryCatch(
+  #       file.copy(f$datapath, paste0(cached_bioerosion_stub, ".", ext), overwrite = TRUE),
+  #       error = function(e) NULL
+  #     )
+  #     return(list(path = f$datapath, ext = ext))
+  #   }
+  #   cp <- find_cached(cached_bioerosion_stub)
+  #   if (!is.null(cp)) return(list(path = cp, ext = tolower(tools::file_ext(cp))))
+  #   NULL
+  # })
 
-  # Parsed observed-bioerosion sheets (list of three data frames or NULLs).
+  # Parsed observed-bioerosion sheets (list of four data frames or NULLs).
   uploaded_monitoring_bioerosion <- reactive({
-    info <- monitoring_bioerosion_path()
+    info <- monitoring_data_path()
     if (is.null(info) || info$ext != "xlsx") return(NULL)
     list(
       Parrotfish = read_sheet_safe(info$path, "Parrotfish"),
       Urchins    = read_sheet_safe(info$path, "Urchins"),
-      Sponges    = read_sheet_safe(info$path, "Sponges")
+      Sponges    = read_sheet_safe(info$path, "Sponges"),
+      Rugosity   = read_sheet_safe(info$path, "Rugosity")
     )
   })
 
@@ -7583,94 +7927,22 @@ output$restoration_mix_inputs <- renderUI({
     }
   )
 
-  # ---- Observed bioerosion per Years_Post_Restoration ----
-  # Returns list(by_year = named numeric [year -> kg/m2/yr], unobserved = chr).
-  # Per-taxon-type fallback to regional rates when a sheet is empty. NULL when
-  # no observed-bioerosion file is present (caller then uses regional rates).
+  # ---- Observed bioerosion per Years_Post_Restoration (Monitoring) ----
+  # Wraps resolve_observed_bioerosion() (shared with the simulation path).
+  # Returns list(by_year, unobserved, table) or NULL (caller -> regional).
   monitoring_bioerosion_by_year <- reactive({
     sheets <- uploaded_monitoring_bioerosion()
-
     if (is.null(sheets)) return(NULL)
-
-    cvr <- uploaded_monitoring_cover()
-
-    # Regional split for per-taxon-type fallback
+    cvr  <- uploaded_monitoring_data()
     site <- input$monitoring_selected_site
-    req(!is.null(site), nzchar(site))
-
-    cvr_recs <- cvr[cvr$Unique_Site_ID == site, ]
-    hab <- cvr_recs[1, "Habitat"]
-    subregion <- cvr_recs[1, "Subregion"]
-    reg <- resolve_species_bioerosion(subregion, hab)
-
-    subset_site <- function(x) {
-      if (sheet_is_empty(x)) return(x)
-      if ("Unique_Site_ID" %in% names(x))
-        x[as.character(x$Unique_Site_ID) == site, , drop = FALSE] else x
-    }
-    pf <- subset_site(sheets$Parrotfish)
-    ur <- subset_site(sheets$Urchins)
-    sp <- subset_site(sheets$Sponges)
-    ru <- subset_site(sheets$Rugosity)
-
-    # Union of all Years_Post_Restoration values across non-empty sheets
-    yr_of <- function(x) if (sheet_is_empty(x) || !("Years_Post_Restoration" %in% names(x))) numeric(0) else unique(x$Years_Post_Restoration)
-    all_years <- sort(unique(c(yr_of(pf), yr_of(ur), yr_of(sp), yr_of(ru))))
-    if (length(all_years) == 0) return(NULL)
-
-    unobserved_all <- character(0)
-    by_year <- setNames(numeric(length(all_years)), as.character(all_years))
-
-    for (yr in all_years) {
-      # Rugosity
-      rug <- if (!sheet_is_empty(ru)) {
-        ru[ru$Years_Post_Restoration == yr, "Rugosity"]
-      } else {
-        NA
-      }
-
-      # Parrotfish
-      if (!sheet_is_empty(pf)) {
-        rows <- pf[pf$Years_Post_Restoration == yr & pf$Life_phase != "JU", , drop = FALSE]
-        # If no data for this year, use the closest year:
-        # Repeat strategy for urchins & sponges
-        if (all(is.na(rows))) {
-          i <- nearest_value(pf$Years_Post_Restoration, yr)
-          rows <- pf[pf$Years_Post_Restoration == i & pf$Life_phase != "JU", , drop = FALSE]
-        }
-        pfr <- compute_parrotfish_erosion(rows, erosion_parrotfish)
-        pf_val <- pfr$total
-
-        unobserved_all <- c(unobserved_all, pfr$unobserved)
-      } else {
-        pf_val <- reg$parrotfish
-      }
-      # Urchins
-      ur_val <- if (!sheet_is_empty(ur)) {
-        rows <- ur[ur$Years_Post_Restoration == yr, , drop = FALSE]
-        if (all(is.na(rows))) {
-          i <- nearest_value(ur$Years_Post_Restoration, yr)
-          rows <- ur[ur$Years_Post_Restoration == i, , drop = FALSE]
-        }
-        compute_urchin_erosion(rows, erosion_urchins)
-      } else {
-        reg$urchin
-      }
-      # Sponges
-      sp_val <- if (!sheet_is_empty(sp)) {
-        rows <- sp[sp$Years_Post_Restoration == yr, , drop = FALSE]
-        if (all(is.na(rows))) {
-          i <- nearest_value(sp$Years_Post_Restoration, yr)
-          rows <- sp[sp$Years_Post_Restoration == i, , drop = FALSE]
-        }
-        compute_sponge_erosion(rows, erosion_sponges, rug)
-      } else {
-        reg$sponge
-      }
-
-      by_year[as.character(yr)] <- .safe0(pf_val) + .safe0(ur_val) + .safe0(sp_val)
-    }
-    list(by_year = by_year, unobserved = unique(unobserved_all))
+    req(!is.null(cvr), !is.null(site), nzchar(site))
+    recs <- cvr[as.character(cvr$Unique_Site_ID) == site, , drop = FALSE]
+    req(nrow(recs) > 0)
+    tab <- resolve_observed_bioerosion(sheets, site, recs$Subregion[1], recs$Habitat[1],
+                                       baseline_only = FALSE)
+    if (is.null(tab)) return(NULL)
+    list(by_year = setNames(tab$total, tab$Year),
+         unobserved = attr(tab, "unobserved"), table = tab)
   })
 
   # Red error when an uploaded cover file lacks a nonzero UC substrate value.
@@ -7726,9 +7998,9 @@ output$restoration_mix_inputs <- renderUI({
   # Does the uploaded cover file carry an unconsolidated-substrate record
   # for the selected site? Monitoring calculations require it.
   monitoring_uc_ok <- reactive({
-    info <- monitoring_cover_path()
+    info <- monitoring_data_path()
     if (is.null(info) || info$ext != "xlsx") return(NA)  # not applicable yet
-    cover <- uploaded_monitoring_cover()
+    cover <- uploaded_monitoring_data()
     if (is.null(cover) || !all(c("Taxon", "Percent_Cover") %in% names(cover))) return(NA)
     site <- input$monitoring_selected_site
     if (is.null(site) || !nzchar(site)) return(NA)
@@ -7754,10 +8026,10 @@ output$restoration_mix_inputs <- renderUI({
 
   monitoring_series <- reactive({
     with_logged_conditions ({
-    info <- monitoring_cover_path()
+    info <- monitoring_data_path()
     if (is.null(info) || info$ext != "xlsx") return(NULL)
 
-    cover <- uploaded_monitoring_cover()
+    cover <- uploaded_monitoring_data()
     if (is.null(cover)) return(NULL)
 
     log_msg(" ============================ ")
@@ -7792,12 +8064,13 @@ output$restoration_mix_inputs <- renderUI({
     } else {
       100
     }
+    # Default to 100 if 0 or negative
     if (site_area <= 0) site_area <- 100
 
     bio <- monitoring_bioerosion_by_year()  # NULL -> regional fallback below
 
-    # Regional (per-m2) bioerosion for the no-observed-file case
-    reg_total <- resolve_regional_bioerosion(input$subregion_choice, input$habitat_choice)
+    # Habitat/regional bioerosion interval for the no-observed-data case
+    reg_iv <- regional_bioerosion_intrvl(cover$Subregion[1], cover$Habitat[1])
 
     years <- sort(unique(cover$Years_Post_Restoration))
     out <- data.frame()
@@ -7844,26 +8117,40 @@ output$restoration_mix_inputs <- renderUI({
       gross_budget_min <- patch_budget_min / site_area
       gross_budget_max <- patch_budget_max / site_area
 
-      # Bioerosion for this year: observed (nearest-year substitution) or regional
-      bio_year <- if (!is.null(bio)) nearest_bioerosion(bio, yr) else reg_total
-      if (is.na(bio_year)) bio_year <- reg_total
+      # Bioerosion interval for this year: observed (nearest year) or regional
+      tab <- if (!is.null(bio)) bio$table else NULL
+      if (!is.null(tab) && nrow(tab)) {
+        j <- order(abs(tab$Year - yr), tab$Year)[1]          # nearest year, ties -> past
+        be_iv   <- c(tab$total_lo[j], tab$total[j], tab$total_hi[j])
+        rug_obs <- tab$rugosity_obs[j]
+      } else {
+        be_iv <- reg_iv; rug_obs <- NA_real_
+      }
+      rug_iv <- get_rugosity_intrvl(cover$Subregion[1], cover$Habitat[1], rug_obs)
 
-      # Net budget = gross - generalized micro - (observed/regional) macro
-      be_micro_effect <- cover_df$cvr[cover_df$taxon == "REQUIRED Unconsolidated substrate"] * be_micro_rate
-      net_budget <- gross_budget - be_micro_effect - .safe0(bio_year)
-      RAP <- net_budget / 2.9 / (1 - por_intrvl[2])
-      # Bounded RAP uses the SAME average bioerosion (calc uncertainty only)
-      net_budget_min <- gross_budget_min - be_micro_effect - .safe0(bio_year)
-      net_budget_max <- gross_budget_max - be_micro_effect - .safe0(bio_year)
-      rap_min <- net_budget_min / 2.9 / (1 - por_intrvl[1])
-      rap_max <- net_budget_max / 2.9 / (1 - por_intrvl[3])
-      total_coral_pct_cvr <- sum(cover_df$cvr, na.rm = TRUE)
+      # Microbioerosion on consolidated substrate (competable - UC - coral - CCA)
+      coral_yr <- coral_cover(cover_df$taxon, cover_df$cvr)
+      cf <- consolidated_fraction(taxon_pct(cover_df$taxon, cover_df$cvr, SLB_TAXON),
+                                  taxon_pct(cover_df$taxon, cover_df$cvr, UC_TAXON),
+                                  coral_yr,
+                                  taxon_pct(cover_df$taxon, cover_df$cvr, CCA_TAXON))
+
+      net_budget     <- gross_budget     - microbioerosion_rate(cf, rug_iv[2]) - be_iv[2]
+      net_budget_min <- gross_budget_min - microbioerosion_rate(cf, rug_iv[3]) - be_iv[3]
+      net_budget_max <- gross_budget_max - microbioerosion_rate(cf, rug_iv[1]) - be_iv[1]
+      RAP <- rap_from_budget(net_budget, por_intrvl[2])
+      rap_bounds <- rap_from_budget_bounds(net_budget_min, net_budget_max, por_intrvl)
+      rap_min <- rap_bounds$min
+      rap_max <- rap_bounds$max
+      total_coral_pct_cvr <- coral_yr
 
       out <- rbind(out, data.frame(
         Year = yr, RAP = RAP, budget = net_budget, cover = total_coral_pct_cvr,
         RAP_min = rap_min, RAP_max = rap_max,
         stringsAsFactors = FALSE
       ))
+      # Getting some rows with all-NA values, except for dupiclicated "cover". Safe to remove:
+      out <- out[!is.na(out$RAP), ]
     }
     out <- out[order(out$Year), ]
     # print(out)
@@ -7876,15 +8163,20 @@ output$restoration_mix_inputs <- renderUI({
     # Uploaded cover file present but missing a valid UC value: go blank.
     if (isFALSE(monitoring_uc_ok())) return(NULL)
     ms <- monitoring_series()
+    print(ms)
     if (!is.null(ms)) {
-      # Use the minimum present year as the "Baseline" year
-      r <- ms[which.min(ms$Year), ] # [1, ]
-      return(list(cover = r$cover, budget = r$budget, RAP = r$RAP))
+      # Use -1 as the "Baseline" year
+      r <- ms[ms$Year == -1, ]
+      print(r)
+      return_list <- list(cover = r$cover, budget = r$budget, RAP = r$RAP)
+      print(return_list)
+      return(return_list)
     }
 
+    # If monitoring_series() is null, fall back to NCRMP data.
     req(input$monitoring_selected_site)
     dat <- df |> filter(site_id == input$monitoring_selected_site) |> slice(1)
-    RAP <- if (!is.null(dat$RAP) && !is.na(dat$RAP)) dat$RAP else dat$net_G / 2.9 / (1 - 0.6265)
+    RAP <- if (!is.null(dat$RAP) && !is.na(dat$RAP)) dat$RAP else rap_from_budget(dat$net_G, 0.6265)
     list(
       cover  = dat$hardCoral_PrctCvr,
       budget = dat$net_G,
