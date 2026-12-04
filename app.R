@@ -265,7 +265,7 @@ region_pal <- colorFactor(pastel_colors, domain = region_levels)
 
 # Ingest baseline cover data template to retrieve list of taxa.
 # Sort alphabetically.
-taxa <- read_excel_quiet(here("www", "Baseline_Cover_TEMPLATE.xlsx"), sheet = "Taxa")
+taxa <- read_excel_quiet(here("www", "RPT_Data_Entry_TEMPLATE.xlsx"), sheet = "Taxa")
 taxa <- sort(taxa$Taxon)
 
 suggested_taxa <- c(
@@ -364,6 +364,7 @@ resolve_observed_bioerosion <- function(sheets, site, subregion, habitat,
     pf_val <- reg$parrotfish; pf_src <- "parrotfish: regional"
     if (!is.null(pf)) {
       r <- rows_for(pf, yr)
+      # Don't use juveniles?
       if ("Life_phase" %in% names(r)) r <- r[!(as.character(r$Life_phase) %in% "JU"), , drop = FALSE]
       pfr <- compute_parrotfish_erosion(r, erosion_parrotfish)
       pf_val <- pfr$total; pf_src <- "parrotfish: observed"
@@ -723,7 +724,7 @@ region_from_subregion <- function(subregion) {
   } else if (subregion == "FlowerGardenBanks") {
     region <- "Flower Garden Banks"
   } else if (subregion == "SoutheastFlorida") {
-    region <- "SEFCRI"
+    region <- "SoutheastFlorida"
   } else if (subregion == "PuertoRico") {
     region <- "Puerto Rico"
   } else if (subregion == "Biscayne") {
@@ -4915,7 +4916,7 @@ server <- function(input, output, session) {
       "LowerKeys"         = c("Inshore", "Offshore", "MidChannel"),
       "DryTortugas"       = c("Bank", "Forereef", "Lagoon"),
       "Biscayne"          = c("Inshore", "Offshore", "MidChannel"),
-      "SoutheastFlorida"  = c("SEFCRI"),
+      "SoutheastFlorida"  = c("SoutheastFlorida"),
       "SaintCroix"        = c("SaintCroix"),
       "SaintThomas"       = c("SaintThomas"),
       "SaintJohn"         = c("SaintJohn"),
