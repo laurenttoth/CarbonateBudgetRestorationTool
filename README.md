@@ -24,9 +24,9 @@ Aspects of the map display can be manipulated with the collapsible `Map Controls
 
 - Use the `Target Percent-Cover Increase` slider to simulate a hard-coral percent-cover increase of the given amount at the NCRMP sites. Halo symbology will be added around the site points denoting their `Restored Reef Status` (i.e., the hypothetical post-restoration reef state).
 
-- Use the `Filter by` group to filter the data points by habitat, survey year, bioerosion, and coral cover.
+- Filter the data points by habitat, survey year, bioerosion, and coral cover.
 
-  - Use the `Habitat` dropdown to select which habitats to display.
+  - Use the `Filter habitats` dropdown to select which habitats to display.
 
   - Use the `Survey year`, `Gross bioerosion`, and `Current coral cover` double-ended sliders to restrict the range of their respective values. Sites whose associated value is outside of the specified range will not be drawn on the map. Click and drag a slider handle to change its value. The value of the last-clicked slider handle can be adjusted using the arrow keys. Click and drag a slider bar to move the entire range. The bar responds to arrow keys in the same way as the handles.
 
@@ -36,7 +36,7 @@ Aspects of the map display can be manipulated with the collapsible `Map Controls
 
 - Use the `Point size` +/- control to adjust the size of the points.
 
-If baseline cover data has been uploaded in the `Outplanting Scenarios` tab (see next section), the site(s) will be added to the map. The uploaded site points are 50% larger than the NCRMP site points. If a site is selected in the `Outplanting Scenarios` tab, its point will be 25% larger than the rest of the uploaded site points. If applicable, the selected uploaded site will be symbolized with a `Restored Reef Status` halo according to the current outplanting scenario.
+If baseline coral-cover data has been uploaded, the site(s) will be added to the map. The uploaded site points are 50% larger than the NCRMP site points. If a site is selected in the `Outplanting Scenarios` tab, its point will be 25% larger than the rest of the uploaded site points. If applicable, the selected uploaded site will be symbolized with a `Restored Reef Status` halo according to the current outplanting scenario.
 
 ### Management Interventions
 
@@ -50,11 +50,11 @@ Use this tab to simulate a restoration effort at a reef site. Follow these steps
 
 1. Genus- or species-level coral cover survey data at the target site is required to begin the simulation. This cover is used as the baseline assemblage for the simulation. There are two ways to enter survey data:  
 
-    **(a) File upload:** In the Restoration Scenario box, use the `↓ Template` button to download a baseline cover template Excel workbook to aid in data entry. See the `README` sheet of this workbook for more information.
+    **(a) File upload:** Use the `↓ Template` button in the sidebar to download a baseline cover template Excel workbook to aid in data entry. This file may also contain optional observational bioerosion data, which will be honored during simulation if provided. See the `README` sheet of this workbook for more information.
 
-    - For an example of a complete data file, see `Baseline_Cover_EXAMPLE.xlsx`, included in the `www` folder of the repository. Upload this example data automatically by clicking the `↑ Example` button.
+    - For an example of a complete data file, see `Baseline_Cover_EXAMPLE.xlsx`, included in the `www` folder of the repository. Upload this example data automatically by clicking the `↑ Example` button in the sidebar.
 
-    - **IMPORTANT (local run only): Do not edit the `*_TEMPLATE.xlsx` files in the `www` folder.** These are the master copies. Always use the `↓ Template` button to retrieve a fresh template.
+    - **IMPORTANT (local run only): Do not edit the `*_TEMPLATE.xlsx` file in the `www` folder.** This is the master copy. Always use the `↓ Template` button to retrieve a fresh template.
 
     - Fill out the template, save it under a new name, and load it using the `Load .xlsx` input. Input parameters will be populated automatically based on the contents of the uploaded file.
 
@@ -110,11 +110,11 @@ Use this tab to simulate a restoration effort at a reef site. Follow these steps
 
 7. View the results: The projected percent cover for each species at the end of the simulation is reported in the `Final cover (%)` grid column.  
 
-    Scroll down to view the simulation's growth results and predicted cost in the `Projected Reef Accretion Potential (RAP)` timeline.
+    - Scroll down to view the simulation's growth results and predicted cost in the `Projected Reef Accretion Potential (RAP)` timeline.
 
-    Hover on a representative timeline point to update the `Restored` card readout with the summary values for that year.
+    - Hover on a representative timeline point to update the `Restored` card readout with the summary values for that year.
 
-    Save the timeline as a .png file by selecting the camera icon on the far left of the control banner which appears when hovering over the graph area.
+    - Save the timeline as a .png file by selecting the camera icon on the far left of the control banner which appears when hovering over the graph area.
 
 8. Optionally, save the result of the constructed scenario. Enter the name of the project and scenario in the `Project name` and `Scenario name` inputs. Click `Save result` to download the scenario as a `.json` file.  
 
@@ -164,7 +164,7 @@ Use this tab to monitor an ongoing restoration effort using observed coral-cover
 
 Without observed data, a basic simulation of a restoration effort at an NCRMP site can be "monitored". Growth is modeled as a linear regression between the original percent-cover and the target percent-cover calculated from the target percent-cover increase selected on the `Reef Site Map`. Click a site on the map to select it for this simulated monitoring, or use the `Select site` dropdown in the `Inputs` section of the `Restoration Monitoring` tab.
 
-Use the `Coral cover .xlsx` and `Bioerosion .xlsx` inputs to submit observed data for monitoring, if available. Use the `↑ Example` and `↓ Template` buttons to upload example data or download a template, respectively. See the `README` sheets of these workbook files for more information on data entry. See the `*_EXAMPLE.xlsx` files included in the `www` folder of this repository for an example of a complete restoration-monitoring dataset.
+Use the `Load .xlsx` input in the sidebar to submit observed data for monitoring, if available. Use the `↑ Example` and `↓ Template` buttons to upload example data or download a template, respectively. See the `README` sheets of the workbook file for more information on data entry. See the `RPT_Data_Entry_EXAMPLE.xlsx` file included in the `www` folder of this repository for an example of a complete scenario-baseline and restoration-monitoring dataset. Both restoration and baseline data may be saved in the same `.xlsx` file.
 
 If the observed reports include data for more than one site, use the `Select site` dropdown to select the site to monitor.
 
@@ -236,7 +236,7 @@ source("path/to/launch_app_quiet.R")
 
 ## Artificial Intelligence Disclosure
 
-Anthropic Claude Opus 4.8 was employed in July - October 2026 to convert the original Shiny bootstrapPage logic to dashboardPage logic, and to assist in organizing the app layout and connecting widgets to their intended functions. All code was reviewed, tested, and validated by the authors to ensure correctness and reproducibility. Any use of trade, firm, or product names is for descriptive purposes only and does not imply endorsement by the U.S. Government.
+GPT-6 Luna via Copilot Fusion and Anthropic Claude Opus 4.8 and 5.5 were employed in July - October 2026 to convert the original Shiny bootstrapPage logic to dashboardPage logic, and to assist in organizing the app layout and connecting widgets to their intended functions. All code was reviewed, tested, and validated by the authors to ensure correctness and reproducibility. Any use of trade, firm, or product names is for descriptive purposes only and does not imply endorsement by the U.S. Government.
 
 ## Recommended Citation
 
