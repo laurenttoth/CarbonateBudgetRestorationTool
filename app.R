@@ -2598,7 +2598,7 @@ header <- dashboardHeader(
         inputId = "dark_mode",
         label = "Dark Mode",
         status = "primary",
-        value = TRUE, # Comment to turn off by default; uncomment to turn on by default
+        # value = TRUE, # Comment to turn off by default; uncomment to turn on by default
         right = TRUE,
         inline = TRUE
       )
@@ -7175,7 +7175,10 @@ output$restoration_mix_inputs <- renderUI({
           theme_minimal(base_size = 14)
         y0_rap <- b$RAP
       } else {
-        y_lo <- rap_axis_min(min(bg_df$RAP_orig, na.rm = TRUE))
+        # Floor must include the lower bound, or ggplot censors it (ribbon distorts)
+        y_lo <- rap_axis_min(min(c(bg_df$RAP_orig,
+                                   if (!is.null(bg_df$RAP_orig_min)) bg_df$RAP_orig_min else NA_real_),
+                                 na.rm = TRUE))
         rap_top <- max(c(bg_df$RAP_orig,
                          if (!is.null(bg_df$RAP_orig_max)) bg_df$RAP_orig_max else NA_real_),
                        na.rm = TRUE)
@@ -7272,8 +7275,11 @@ output$restoration_mix_inputs <- renderUI({
       write.csv(d, here("cache", "combined_data.csv"))
       pips <- d[d$Year %in% c(0, 1, 5, 10, 20, 50, 100, dur), ]
 
-      y_lo <- rap_axis_min(min(d$RAP_orig, na.rm = TRUE))
-      rap_top <- max(c(d$RAP_total, d$RAP_total_max), na.rm = TRUE)
+      # Axis range must span every drawn bound, or ggplot censors it (ribbon distorts)
+      bg_min <- if (!is.null(bg_df) && !is.null(bg_df$RAP_orig_min)) bg_df$RAP_orig_min else NA_real_
+      bg_max <- if (!is.null(bg_df) && !is.null(bg_df$RAP_orig_max)) bg_df$RAP_orig_max else NA_real_
+      y_lo <- rap_axis_min(min(c(d$RAP_orig, d$RAP_total, d$RAP_total_min, bg_min), na.rm = TRUE))
+      rap_top <- max(c(d$RAP_total, d$RAP_total_max, bg_max), na.rm = TRUE)
       y_hi <- if (show_slr) max(slr_ymax, rap_top) else max(4, rap_top)
       bands <- status_bands_df(0, dur, y_lo)
 
