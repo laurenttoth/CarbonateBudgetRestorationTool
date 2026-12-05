@@ -2218,7 +2218,14 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
   # Drop any leftover NA CCA placeholders (e.g., a CCA row with no grown area).
   end_cover_by_species <- end_cover_by_species[!is.na(end_cover_by_species)]
 
-  por_intrvl <- assemblage_porosity(target_cover_df, "target_cvr_pct")
+    # Scenario porosity from the REALIZED end-of-duration assemblage (originals +
+  # outplants, after the overgrowth cap). target_cvr_pct is 0 for count-mode
+  # and untargeted species, so it misclassifies small scenarios.
+  realized_df <- data.frame(taxon = names(end_cover_by_species),
+                            cvr   = as.numeric(end_cover_by_species),
+                            stringsAsFactors = FALSE)
+  realized_df <- realized_df[!is_reserved_taxon(realized_df$taxon), , drop = FALSE]
+  por_intrvl  <- assemblage_porosity(realized_df, "cvr")
 
   base_por_intrvl <- assemblage_porosity(
     data.frame(taxon = target_cover_df$taxon,
@@ -4760,6 +4767,9 @@ server <- function(input, output, session) {
 
   # Full uploaded "Coral Cover" sheet (all sites)
   baseline_upload_data <- reactiveVal(NULL)
+  # Path of the most recently ingested shared .xlsx (upload, example or cache).
+  # Read by both Outplanting Scenarios and Restoration Monitoring.
+  shared_input_path <- reactiveVal(NULL)
   # Observed-bioerosion sheets from the baseline upload (Parrotfish/Sponges/Urchins)
   baseline_bioerosion_sheets <- reactiveVal(NULL)
   # Holds Taxon -> Percent_Cover for the CURRENTLY SELECTED site
@@ -4975,6 +4985,12 @@ server <- function(input, output, session) {
     }
 
     baseline_upload_data(up)
+
+    # Share this file with Restoration Monitoring, whichever button loaded it,
+    # and cache it so the monitoring tab auto-reloads it next launch.
+    shared_input_path(path)
+    tryCatch(file.copy(path, paste0(cached_cover_stub, ".xlsx"), overwrite = TRUE),
+             error = function(e) NULL)
 
     # Optional observed-bioerosion sheets (NULL when absent)
     baseline_bioerosion_sheets(list(
@@ -6480,6 +6496,7 @@ output$restoration_mix_inputs <- renderUI({
     total_coral_cover <- coral_cover(sp, restored_cvr_vec)
 
     rest_cover_df <- data.frame(taxon = sp, cvr = restored_cvr_vec, stringsAsFactors = FALSE)
+    rest_cover_df <- rest_cover_df[!is_reserved_taxon(rest_cover_df$taxon), , drop = FALSE]
     rp <- assemblage_porosity(rest_cover_df, "cvr")
 
     rap_restored <- rap_from_budget(budget, rp[2])
@@ -7809,16 +7826,12 @@ output$restoration_mix_inputs <- renderUI({
   # per-Taxon Percent_Cover + Site_Area_m2. Falls back to the cached file.
   monitoring_data_path <- reactive({
     monitoring_cache_token()
-    f <- input$baseline_upload
-    if (!is.null(f)) {
-      ext <- tolower(tools::file_ext(f$name))
-      # Cache a copy (preserve extension) for auto-reload next launch
-      tryCatch(
-        file.copy(f$datapath, paste0(cached_cover_stub, ".", ext), overwrite = TRUE),
-        error = function(e) NULL
-      )
-      return(list(path = f$datapath, ext = ext))
+    # The file last ingested by ANY load path (upload, example, cache)
+    p <- shared_input_path()
+    if (!is.null(p) && file.exists(p)) {
+      return(list(path = p, ext = tolower(tools::file_ext(p))))
     }
+    # Fresh launch: fall back to the cached monitoring copy
     cp <- find_cached(cached_cover_stub)
     if (!is.null(cp)) return(list(path = cp, ext = tolower(tools::file_ext(cp))))
     NULL
@@ -7913,6 +7926,7 @@ output$restoration_mix_inputs <- renderUI({
         if (isTRUE(file.remove(cp))) removed <- removed + 1
       }
     }
+    shared_input_path(NULL)
     monitoring_cache_token(monitoring_cache_token() + 1)
     showNotification(
       paste0("Cleared ", removed, " cached monitoring file(s)."),
@@ -8170,14 +8184,10 @@ output$restoration_mix_inputs <- renderUI({
     # Uploaded cover file present but missing a valid UC value: go blank.
     if (isFALSE(monitoring_uc_ok())) return(NULL)
     ms <- monitoring_series()
-    print(ms)
     if (!is.null(ms)) {
       # Use -1 as the "Baseline" year
       r <- ms[ms$Year == -1, ]
-      print(r)
-      return_list <- list(cover = r$cover, budget = r$budget, RAP = r$RAP)
-      print(return_list)
-      return(return_list)
+      return(list(cover = r$cover, budget = r$budget, RAP = r$RAP))
     }
 
     # If monitoring_series() is null, fall back to NCRMP data.
