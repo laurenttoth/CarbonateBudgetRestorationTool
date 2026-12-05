@@ -4874,7 +4874,7 @@ server <- function(input, output, session) {
       be_micro <- microbioerosion_rate(cf, rug_iv[2])
       
       net_budget <- gross_budget - be_micro - be_macro
-      RAP <- rap_from_budget(net_budget, 0.6265)
+      RAP <- rap_from_budget(net_budget, 0.383)
       state <- if (RAP > 0.5) "growth" else if (RAP < -0.5) "erosion" else "stasis"
 
       # Gross bioerosion figure for popup (whole-patch kg/yr, to echo NCRMP)
@@ -5432,7 +5432,7 @@ server <- function(input, output, session) {
       cur_budget <- (sp_budget / area_val_num) - erosion
       ingested_current_budget(cur_budget)
       # Baseline RAP percentile vs. the NCRMP distribution (gray surround)
-      ingested_baseline_pctile(rap_percentile(rap_from_budget(cur_budget, 0.6265)))
+      ingested_baseline_pctile(rap_percentile(rap_from_budget(cur_budget, 0.383)))
     }
 
     # ---- Load expanded restoration parameters if present in the file ----
@@ -7087,7 +7087,7 @@ output$restoration_mix_inputs <- renderUI({
     bg_ok <- !is.null(bg) &&
              is.data.frame(bg[[1]]) && nrow(bg[[1]]) > 0
     bg_df <- if (bg_ok) bg[[1]] else NULL
-    bp_intrvl <- if (bg_ok) bg[[2]] else rep(0.6265, 3)  # baseline porosity fallback
+    bp_intrvl <- if (bg_ok) bg[[2]] else rep(0.383, 3)  # baseline porosity fallback
 
     site_area <- isolate(.safe_num(input$site_area_m2))
     uc_pct    <- isolate(.safe_num(input$base_REQUIRED_Unconsolidated_substrate))
@@ -8183,7 +8183,7 @@ output$restoration_mix_inputs <- renderUI({
     # If monitoring_series() is null, fall back to NCRMP data.
     req(input$monitoring_selected_site)
     dat <- df |> filter(site_id == input$monitoring_selected_site) |> slice(1)
-    RAP <- if (!is.null(dat$RAP) && !is.na(dat$RAP)) dat$RAP else rap_from_budget(dat$net_G, 0.6265)
+    RAP <- if (!is.null(dat$RAP) && !is.na(dat$RAP)) dat$RAP else rap_from_budget(dat$net_G, 0.383)
     list(
       cover  = dat$hardCoral_PrctCvr,
       budget = dat$net_G,
@@ -8207,7 +8207,7 @@ output$restoration_mix_inputs <- renderUI({
     inc <- if (is.null(input$target_cover_increase)) 0 else input$target_cover_increase
     restored_rap    <- base$RAP + cover_rap_slope * inc
     restored_cover  <- base$cover + inc
-    restored_budget <- restored_rap * 2.9 * (1 - 0.6265)
+    restored_budget <- restored_rap * 2.9 * (1 - 0.383)
     list(cover = restored_cover, budget = restored_budget, RAP = restored_rap)
   })
 
