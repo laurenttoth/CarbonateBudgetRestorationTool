@@ -1743,7 +1743,7 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
     pop_series[[species]] <<- ps
   }
 
-  outplants_by_species <- c()   # named: species -> outplant count
+  outplants_by_species <- numeric(0)   # named: species -> outplant count (Y0 + additional years)
   achieved_cover_by_species <- c()  # named: species -> total % cover at horizon
   total_cost <- 0
   any_growth <- FALSE           # did any species produce output?
@@ -1829,9 +1829,13 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
     # Per-species outplant geometry/cost (blank -> don't outplant this species).
     row_diam_cm  <- target_cover_df$outplant_diam_cm[row_i]
     row_cost     <- target_cover_df$outplant_cost[row_i]
-    if (is.na(row_diam_cm) || row_diam_cm <= 0 || is.na(row_cost)) {
-      log_msg(" Skipping ", species, ": no outplant diameter/cost set.")
-      next
+    if (is.na(row_diam_cm) || row_diam_cm <= 0) {
+      log_msg(" No outplant diameter submitted for ", species, ". Using default value (5 cm)")
+      row_diam_cm <- OUTPLANT_DIAM_DEFAULT
+    } 
+    if (is.na(row_cost) || row_cost < 0) {
+      log_msg(" No outplant cost submitted for ", species, ". Using default value ($100/outplant)")
+      row_cost <- OUTPLANT_COST_DEFAULT
     }
     outplant_diam <- row_diam_cm / 100  # cm -> m (local to this species)
 
@@ -2037,8 +2041,9 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
       diam_e <- extra_years_df$outplant_diam_cm[er]
       cost_e <- extra_years_df$outplant_cost[er]
       opc_e  <- extra_years_df$opc[er]
-      if (is.na(cnt_e) || cnt_e <= 0 || is.na(diam_e) || diam_e <= 0 ||
-          is.na(cost_e) || py < 1 || py > sim_duration) next
+      if (is.na(cnt_e) || cnt_e <= 0 || py < 1 || py > sim_duration) next
+      if (is.na(diam_e) || diam_e <= 0) diam_e <- OUTPLANT_DIAM_DEFAULT
+      if (is.na(cost_e)) cost_e <- OUTPLANT_COST_DEFAULT
       if (str_detect(sp_e, "algae")) next
 
       log_msg(" ============================ ")
@@ -2078,6 +2083,8 @@ run_restoration_model <- function(habitat, subregion, site_area, uc_pct,
               pad(el$df$area))
 
       total_cost <- total_cost + round(cnt_e) * cost_e
+      prev_cnt <- if (sp_e %in% names(outplants_by_species)) outplants_by_species[[sp_e]] else 0
+      outplants_by_species[sp_e] <- prev_cnt + round(cnt_e)
       any_growth <- TRUE
     }
   }
@@ -4193,7 +4200,12 @@ server <- function(input, output, session) {
   with_logged_conditions <- function(expr) {
     withCallingHandlers(
       tryCatch(expr,
-        error = function(e) { log_msg(conditionMessage(e)); NULL }),
+        error = function(e) {
+          log_msg(conditionMessage(e))
+          message("[simulation error] ", conditionMessage(e),
+                  "\n  in: ", paste(deparse(conditionCall(e)), collapse = " "))
+          NULL
+        }),
       warning = function(w) {
         log_msg(conditionMessage(w)); invokeRestart("muffleWarning")
       }
@@ -5176,8 +5188,9 @@ server <- function(input, output, session) {
       rows[[length(rows) + 1]] <- mk_row(
         s, 0, if (is.na(cvr)) 0 else cvr, tgt, dia, cst, cnt, opc
       )
-      restoring <- (!is.na(tgt) && !is.na(cvr) && tgt > cvr) || (!is.na(cnt) && cnt > 0)
-      if (length(extra_years) > 0 && restoring) {
+      # Export additional-year efforts regardless of Y0 inputs; each year's row
+      # is kept only when its own count > 0 (checked below).
+      if (length(extra_years) > 0) {
         s_ <- gsub("[^A-Za-z0-9]", "_", s)
         for (yr in extra_years) {
           gid <- function(p) {
@@ -6611,9 +6624,10 @@ output$restoration_mix_inputs <- renderUI({
       }
       target_cover_df[nrow(target_cover_df) + 1, ] <- list(s, cur, tgt, dia, cst, cnt, opc)
 
-      # Gather additional-year efforts for restored species.
-      restoring <- (tgt > cur) || (!is.na(cnt) && cnt > 0)
-      if (length(extra_years) > 0 && restoring) {
+      # Gather additional-year efforts for every coral species. Each year's row
+      # is kept only when its own count > 0 (checked below), so a species may be
+      # outplanted in later years without any Y0 target or count.
+      if (length(extra_years) > 0) {
         for (yr in extra_years) {
           dv <- input[[paste0("diam_",  s_, "_y", yr)]]
           cv <- input[[paste0("cost_",  s_, "_y", yr)]]
@@ -6623,8 +6637,8 @@ output$restoration_mix_inputs <- renderUI({
           if (is.na(nvn) || nvn <= 0) next
           extra_years_df[nrow(extra_years_df) + 1, ] <- list(
             s, yr,
-            if (is.null(dv) || is.na(dv)) NA_real_ else as.numeric(dv),
-            if (is.null(cv) || is.na(cv)) NA_real_ else as.numeric(cv),
+            if (is.null(dv) || is.na(dv) || dv <= 0) OUTPLANT_DIAM_DEFAULT else as.numeric(dv),
+            if (is.null(cv) || is.na(cv)) OUTPLANT_COST_DEFAULT else as.numeric(cv),
             nvn,
             if (is.null(ov) || is.na(ov)) NA_real_ else as.numeric(ov)
           )
@@ -6645,7 +6659,8 @@ output$restoration_mix_inputs <- renderUI({
     # constitutes work to simulate. Only bail when neither exists anywhere.
     has_target_uplift <- any((target_cover_df$target_cvr_pct - target_cover_df$current_cvr_pct) > 0, na.rm = TRUE)
     has_count         <- any(target_cover_df$outplant_count > 0, na.rm = TRUE)
-    if (!has_target_uplift && !has_count) {
+    has_extra_count   <- nrow(extra_years_df) > 0   # rows exist only when count > 0
+    if (!has_target_uplift && !has_count && !has_extra_count) {
       log_msg("No target increases or outplant counts submitted; nothing to simulate.", "\n")
       return(NULL)
     }
